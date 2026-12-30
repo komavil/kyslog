@@ -26,7 +26,7 @@ def acces(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(s, 'alerte', lambda *x, **k: faits.append(['alerte', *x]))
     monkeypatch.setattr(s, 'console_audit', lambda *x, **k: faits.append(['audit', *x[:2]]))
     monkeypatch.setattr(a, '_ombre', lambda h: faits.append(['ombre', bool(h)]))
-    monkeypatch.setattr(a, '_ecrire_ssh', lambda r: faits.append(['ssh', list(r)]))
+    monkeypatch.setattr(a, '_ecrire_ssh', lambda r, adresse=None: faits.append(['ssh', list(r)]))
     m.confirmation_definir(CONF['secret'], 'essai')
     s.VERIFICATEUR = m.verificateur
     monkeypatch.setattr(s.socket, 'gethostname', lambda: CONF['machine'])
