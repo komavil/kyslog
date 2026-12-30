@@ -255,7 +255,6 @@ jobs:
           SOCLE: ${{ inputs.socle }}
           ARCH: ${{ inputs.arch }}
         run: |
-          [ "$ARCH" = amd64 ] || { echo "::error::arm64 : image USB pour Raspberry Pi, pas encore construite par ce flux"; exit 1; }
           [[ "$SOCLE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version de socle x.y.z attendue"; exit 1; }
           v=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' site/app/main.py)
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc))?$ ]] || { echo "::error::VERSION illisible"; exit 1; }
@@ -264,10 +263,11 @@ jobs:
           V: ${{ steps.v.outputs.version }}
           SOCLE: ${{ inputs.socle }}
           ARCH: ${{ inputs.arch }}
+          FORMATS: ${{ inputs.arch == 'arm64' && 'usb' || 'iso,ova,usb' }}
         run: |
           sudo install -d -m 0755 /mnt/construction
           docker run --rm --privileged -v /dev:/dev -v /mnt/construction:/var/tmp -v "$PWD:/w" -w /w \
-            -e V -e SOCLE -e ARCH -e SUDO_USER=root -e SUDO_UID="$(id -u)" -e SUDO_GID="$(id -g)" debian:trixie bash -euc '
+            -e V -e SOCLE -e ARCH -e FORMATS -e SUDO_USER=root -e SUDO_UID="$(id -u)" -e SUDO_GID="$(id -g)" debian:trixie bash -euc '
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends mmdebstrap squashfs-tools zstd gnupg gpgv git curl ca-certificates kmod \
               debian-archive-keyring busybox fdisk dosfstools e2fsprogs xorriso mtools qemu-utils xz-utils openssl nftables systemd \
@@ -287,7 +287,7 @@ jobs:
             appliance/build-appli.sh image "$V" --socle "$S" --cles-essai "$K/publiques" --signature "$K/kyslog"
             python3 appliance/socle-immuable/outils/paires.py ajouter --liste "$A/kyslog.paires" --socle "$S" --appli "$A"
             signer kyslog "$A/kyslog.paires" "$A/kyslog.paires.sig"
-            appliance/build-appli.sh livrables "$V" --socle "$S" --cles-essai "$K/publiques" --signature "$K/kyslog" --formats iso,ova,usb'
+            appliance/build-appli.sh livrables "$V" --socle "$S" --cles-essai "$K/publiques" --signature "$K/kyslog" --formats "$FORMATS"'
           df -h /
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
