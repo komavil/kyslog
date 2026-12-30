@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="fr" data-appli="exemple">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ksocle — menu d'aide, menu Infrastructure, pages Accès &amp; sécurité et Sécurité</title>
+<script src="../socle/prefs.js"></script>
+<link rel="stylesheet" href="charte.css">
+<link rel="stylesheet" href="../socle/socle.css">
+<link rel="stylesheet" href="../socle/setup.css">
+<link rel="stylesheet" href="../socle/aide.css">
+<!-- noyau minimal d'une appli + API simulée en mémoire, AVANT les fichiers du socle (I18N, t(), api()…) -->
+<script src="acces-exemple.js"></script>
+<script src="../socle/i18n.js"></script>
+<script src="../socle/setup.js"></script>
+<script src="../socle/aide.js"></script>
+<script src="../socle/socle.js"></script>
+</head>
+<body>
+<!-- Exemple du menu de gauche du socle (groupe Infrastructure > Ports, puis Administration) et de la page
+     Accès & sécurité à onglets, avec les vrais écrans de socle/socle.js et des données simulées (acces-exemple.js).
+     Paramètres de l'adresse : ?lang=fr|en, ?fonctions=comptes,totp,jetons (fonctions que l'appli propose) ;
+     ancre #/access?onglet=totp (onglet ouvert), #/ports ; connexion OIDC : ?fournisseur=keycloak|entra|pocketid|google
+     (réglage de départ), ?ecran=connexion&oidc=1 (écran de connexion, oidc=0 sans OIDC), ?ecran=assistant (premier
+     démarrage, étape Connexion OIDC après le compte), ?ecran=essai (fin de « Tester la connexion ») ;
+     page Sécurité : #/security?onglet=vulnerabilites|durcissement|reglages|hors_ligne (filtres &sev=, &statut=,
+     &eco=, &q=), ?securite=accord (accès réseau accordé) ou ?securite=vide (jamais vérifié) ; défaut : hors ligne ;
+     onglet Coupure automatique (#/security?onglet=coupure) : ?coupure=inactive|jamais|ok|hors_ligne|attente|retablie|coupee,
+     ?role=operator (lecture seule) ; bandeau « coupure prévue » sous la barre du haut avec ?coupure=attente.
+     Menu d'aide (logo et nom en haut à gauche, socle/aide.js) : adresses par défaut, ou ?aide=serveur (adresses
+     données par l'API simulée : base propre, base de connaissances masquée). -->
+<header class="topbar" id="topbar">
+  <a class="brand" href="#/access"><span class="logo">APP</span><span class="product">exemple</span></a>
+  <span class="host-chip">exemple-01 · 1.0.0</span>
+  <span class="topbar-spacer"></span>
+  <div class="tb-user-zone"><button class="tb-user" id="tb-user" type="button" aria-expanded="false"><span class="avatar">A</span>
+    <span class="tb-ident">admin</span></button></div>
+</header>
+<div class="shell" id="shell">
+  <nav class="sidenav" id="sidenav">
+    <div class="nav-group" id="nav-app"></div>
+    <div class="nav-group" id="nav-admin"></div>
+  </nav>
+  <main class="main"><div class="page" id="page"></div></main>
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

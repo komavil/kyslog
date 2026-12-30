@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[Unit]
+Description=@APPLI@ : propriétés de déploiement (nom, réseau, NTP, syslog, compte administrateur, mot de passe de l'appliance), certificat, environnement du service, bannière
+After=vmtoolsd.service systemd-networkd.service @APPLI@-socle-config.service socle-reglages.service
+Wants=vmtoolsd.service
+Before=@APPLI@.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/
+ExecStart=/usr/sbin/@APPLI@-ctl premier
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

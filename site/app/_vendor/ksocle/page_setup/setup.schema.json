@@ -1,0 +1,55 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "Fichier de setup d'une appliance (format « <appli>-setup », version 1) ; @APPLI@ remplacé par le nom de l'appli",
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["format", "version"],
+ "properties": {
+  "format": {"const": "@APPLI@-setup"},
+  "version": {"const": 1},
+  "meta": {"type": "object", "additionalProperties": false, "properties": {
+   "comment": {"type": "string", "maxLength": 500, "x-fr": "Commentaire", "x-en": "Comment"},
+   "generator": {"type": "string", "maxLength": 500}}},
+  "install": {"type": "object", "additionalProperties": false, "properties": {
+   "unattended": {"type": "boolean", "default": false, "x-fr": "Installer sans poser de question", "x-en": "Install without any question",
+    "x-aide-fr": "Installation depuis l'ISO seulement. Un disque qui contient quelque chose n'est jamais effacé sans l'autorisation ci-dessous.",
+    "x-aide-en": "Installation from the ISO only. A disk that holds data is never erased without the permission below."},
+   "system_disk": {"type": "string", "x-si": "unattended", "x-fr": "Disque système", "x-en": "System disk",
+    "x-aide-fr": "Numéro de série exact, ou /dev/disk/by-id/… Vide : le plus petit disque vide.",
+    "x-aide-en": "Exact serial number, or /dev/disk/by-id/… Empty: the smallest empty disk."},
+   "data_disk": {"type": "string", "x-si": "unattended", "x-fr": "Disque de données", "x-en": "Data disk",
+    "x-aide-fr": "Numéro de série exact, /dev/disk/by-id/…, ou « partition » : sur le disque système. Vide : un autre disque vide, sinon une partition du disque système.",
+    "x-aide-en": "Exact serial number, /dev/disk/by-id/…, or \"partition\": on the system disk. Empty: another empty disk, otherwise a partition of the system disk."},
+   "keep": {"type": "boolean", "default": false, "x-si": "unattended", "x-fr": "Garder les données de cette appliance déjà présentes",
+    "x-en": "Keep the data of this appliance already present",
+    "x-aide-fr": "Réinstallation : le système est réécrit, la configuration et les données restent.", "x-aide-en": "Reinstallation: the system is rewritten, the configuration and data stay."},
+   "erase": {"type": "boolean", "default": false, "x-si": "unattended", "x-danger": true, "x-fr": "Effacer les disques désignés, même s'ils contiennent des données",
+    "x-en": "Erase the named disks, even if they hold data",
+    "x-aide-fr": "Tout leur contenu est perdu.", "x-aide-en": "All their contents are lost."}}},
+  "system": {"type": "object", "additionalProperties": false, "properties": {
+   "hostname": {"type": "string", "x-fr": "Nom de la machine", "x-en": "Host name", "x-exemple": "@APPLI@.example.com",
+    "x-aide-fr": "Nom court ou complet ; il figure dans le certificat.", "x-aide-en": "Short or full name; it is included in the certificate."},
+   "language": {"enum": ["fr", "en"], "x-fr": "Langue", "x-en": "Language", "x-choix": {"fr": "Français", "en": "English"}},
+   "timezone": {"type": "string", "x-fr": "Fuseau horaire", "x-en": "Time zone", "x-liste": "fuseaux", "x-exemple": "Europe/Paris"},
+   "ntp": {"type": "array", "items": {"type": "string"}, "x-fr": "Serveurs de temps (NTP)", "x-en": "Time servers (NTP)", "x-exemple": "0.pool.ntp.org"},
+   "syslog": {"type": "string", "x-fr": "Serveur syslog", "x-en": "Syslog server", "x-exemple": "192.0.2.50:514",
+    "x-aide-fr": "Facultatif : reçoit les journaux du système.", "x-aide-en": "Optional: receives the system logs."}}},
+  "network": {"type": "object", "additionalProperties": false, "properties": {
+   "mode": {"enum": ["dhcp", "static"], "default": "dhcp", "x-requis": true, "x-fr": "Adressage", "x-en": "Addressing",
+    "x-choix": {"dhcp": ["Automatique (DHCP)", "Automatic (DHCP)"], "static": ["Adresse fixe", "Static address"]}},
+   "address": {"type": "string", "x-si": "mode=static", "x-fr": "Adresse IPv4 / préfixe", "x-en": "IPv4 address / prefix", "x-exemple": "192.0.2.20/24"},
+   "gateway": {"type": "string", "x-si": "mode=static", "x-fr": "Passerelle", "x-en": "Gateway", "x-exemple": "192.0.2.254"},
+   "dns": {"type": "array", "items": {"type": "string"}, "x-fr": "Serveurs DNS", "x-en": "DNS servers", "x-exemple": "192.0.2.53"},
+   "domain": {"type": "string", "x-fr": "Domaine de recherche", "x-en": "Search domain", "x-exemple": "example.com"}}},
+  "admin": {"type": "object", "additionalProperties": false, "properties": {
+   "username": {"type": "string", "x-fr": "Identifiant", "x-en": "Username", "x-exemple": "@APPLI@-admin"},
+   "password_hash": {"type": "string", "x-mdp": true},
+   "totp": {"type": "boolean", "default": false, "x-fr": "Demander la double authentification", "x-en": "Require two-factor authentication",
+    "x-aide-fr": "La première connexion affiche un QR code à enregistrer dans une application d'authentification.",
+    "x-aide-en": "The first sign-in shows a QR code to register in an authenticator app."}}},
+  "options": {"type": "object", "additionalProperties": {"type": "string"}, "properties": {}},
+  "secrets": {"type": "object", "additionalProperties": false, "required": ["kdf", "cipher", "salt", "nonce", "ct"], "properties": {
+   "kdf": {"const": "scrypt-n15-r8-p1"}, "cipher": {"const": "AES-256-GCM"},
+   "salt": {"type": "string"}, "nonce": {"type": "string"}, "ct": {"type": "string"}}}
+ }
+}

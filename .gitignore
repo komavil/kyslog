@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+secrets.env
+.pytest_cache/
+deploiement/.env
+deploiement/donnees/
+.local/
+# clés privées : jamais dans le dépôt (revue de sécurité S2-01)
+*-signing-secret.asc
+*secret*.asc
+*.key
+secring.*
+dist/

@@ -1,0 +1,62 @@
+Metadata-Version: 2.1
+Name: ksocle
+Version: 0.6.0
+Summary: Common library of the k* apps: .kbak application backup, SMB/NFS/SFTP destinations, TOTP, updates, About, Ports, shared light/dark FR/EN screens
+Project-URL: Source, https://github.com/komavil/ksocle-immuable-app
+Author: Gregory Roche
+License: AGPL-3.0-or-later
+Classifier: License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)
+Classifier: Programming Language :: Python :: 3
+Requires-Python: >=3.11
+Requires-Dist: cryptography>=38
+Provides-Extra: zstd
+Requires-Dist: zstandard>=0.19; extra == "zstd"
+Provides-Extra: qr
+Requires-Dist: qrcode>=7; extra == "qr"
+Provides-Extra: python
+Requires-Dist: smbprotocol>=1.10; extra == "python"
+Requires-Dist: paramiko>=3; extra == "python"
+Provides-Extra: admin
+Requires-Dist: fastapi>=0.100; extra == "admin"
+Requires-Dist: httpx>=0.24; extra == "admin"
+Requires-Dist: PyJWT[crypto]>=2.6; extra == "admin"
+Requires-Dist: ldap3>=2.9; extra == "admin"
+Requires-Dist: qrcode>=7; extra == "admin"
+Requires-Dist: PyYAML>=6; extra == "admin"
+Requires-Dist: zstandard>=0.19; extra == "admin"
+Requires-Dist: smbprotocol>=1.10; extra == "admin"
+Requires-Dist: paramiko>=3; extra == "admin"
+Description-Content-Type: text/markdown
+
+# ksocle-immuable-app
+
+*[Version française](README.fr.md)*
+
+The part shared by all the k\* server applications: sign-in, administration, backup, updates and the common look.
+You do not install it: each application already contains it.
+
+## What it brings to an application
+
+| Function | In short |
+|---|---|
+| **Sign-in** | Local accounts, two-factor codes, Active Directory, single sign-on (Keycloak, Entra ID, Pocket ID and others) |
+| **Backup** | Encrypted backup of the application to a folder, SMB, NFS or SFTP, by hand or on a schedule |
+| **Updates** | Tells you when a new version exists and installs it when you ask |
+| **Security** | Lists the known vulnerabilities of the embedded components |
+| **Setup** | First-start wizard, or a ready-made setup file |
+| **Alerts and log** | E-mail alerts, syslog, history of administration actions |
+| **Interface** | Light and dark themes, English and French |
+
+Not every application offers every function.
+
+## Where it runs
+
+- **Appliance** (ISO, OVA, USB image): inside the application image, signed and read-only, on top of
+  [socle-immuable-debian](https://github.com/komavil/socle-immuable-debian).
+- **Docker**: inside the application image.
+
+[Changelog](CHANGELOG.md)
+
+## Licence
+
+[AGPL-3.0-or-later](LICENSE). Authors: Gregory Roche, Claude Code.

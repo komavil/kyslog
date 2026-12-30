@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Image Docker publique de kyslog : tests, puis construction amd64 + arm64 et publication sur
+# ghcr.io/<propriétaire>/kyslog à chaque tag vX.Y.Z (étiquette de l'image : X.Y.Z ; X.Y et latest seulement
+# quand la release vX.Y.Z est publiée comme stable, jamais pour une préversion), attestation de
+# provenance, puis annonce de l'empreinte dans la release vX.Y.Z : kyslog-X.Y.Z-image.json (lue par la page Mises à
+# jour, vérifiée par ksocle-maj) avec docker-compose.yml et .env.exemple. workflow_dispatch construit sans publier.
+# Sécurité de la chaîne (revue ksocle-maj 0.1.0, 2026-12-28) : actions épinglées par SHA (Dependabot les suit),
+# droits minimaux par job, dépendances de test installées par empreinte (--require-hashes), aucun cache de
+# construction (pas d'empoisonnement de cache entre jobs), attestation de provenance signée (Sigstore) poussée avec
+# l'image : gh attestation verify oci://<image>@<empreinte> --owner komavil
+name: image
+on:
+  push:
+    tags: ["v*.*.*"]
+  release:
+    types: [released]          # stable seulement : une préversion ne déclenche rien, sauf quand elle devient stable
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - run: pip install --require-hashes -r site/requirements-ci.txt
+      - run: cd site && python -m pytest -q
+  image:
+    needs: tests
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write          # certificat Sigstore de l'attestation
+      attestations: write
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: v
+        run: |
+          code=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' site/app/main.py)
+          v="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$v" != "$code" ]; then
+            echo "tag $v différent de la version du code $code"; exit 1
+          fi
+          echo "version=${code}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/kyslog
+          flavor: latest=false
+          tags: type=semver,pattern={{version}}
+          labels: |
+            org.opencontainers.image.title=kyslog
+            org.opencontainers.image.description=Self-hosted syslog server with a web UI
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name == 'push' }}
+          no-cache: true
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: github.event_name == 'push'
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/kyslog
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+  etiquettes:
+    # X.Y et latest : même image, déjà construite et attestée au tag
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/kyslog
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          v="${TAG#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc))?$ ]] || { echo "::error::version x.y.z attendue"; exit 1; }
+          # tag et release publiés ensemble : attente bornée de la construction
+          for i in $(seq 1 80); do
+            docker buildx imagetools inspect "$IMAGE:$v" >/dev/null 2>&1 && break
+            [ "$i" = 80 ] && { echo "::error::image $v absente"; exit 1; }
+            sleep 60
+          done
+          # X.Y seulement pour une version sans suffixe : 0.0.1-alpha n'est pas la dernière 0.0
+          x=(-t "$IMAGE:latest"); [[ "$v" == *-* ]] || x+=(-t "$IMAGE:${v%.*}")
+          docker buildx imagetools create "${x[@]}" "$IMAGE:$v"
+  annonce:
+    # empreinte de l'image publiée (index multi-architecture) dans la release : sans elle, ksocle-maj refuse la
+    # mise à jour par le bouton (la commande docker compose pull reste possible) ; docker-compose.yml joint à la
+    # release avec chaque image du profil maj épinglée par empreinte (ksocle-maj résolu au moment de la publication)
+    needs: image
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.image.outputs.version }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/kyslog
+        run: |
+          echo "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$' || { echo "empreinte invalide : $DIGEST"; exit 1; }
+          f="kyslog-$V-image.json"
+          jq -n --arg image "$IMAGE" --arg version "$V" --arg digest "$DIGEST" \
+            '{image: $image, version: $version, digest: $digest}' > "$f"
+          cat "$f"
+          # compose de la release : images épinglées (@sha256), seule l'image de l'appli garde sa version
+          python3 - "$IMAGE" <<'PY'
+          import json, re, subprocess, sys
+          appli = sys.argv[1]
+          s = open('deploiement/docker-compose.yml', encoding='utf-8').read()
+          for ref in sorted(set(re.findall(r'image: (ghcr\.io/[a-z0-9-]+/ksocle-maj:\d+\.\d+\.\d+)\s*$', s, re.M))):
+              out = subprocess.run(['docker', 'buildx', 'imagetools', 'inspect', ref, '--format', '{{json .Manifest}}'],
+                                   check=True, capture_output=True, text=True).stdout
+              d = json.loads(out)['digest']
+              if not re.fullmatch(r'sha256:[0-9a-f]{64}', d):
+                  sys.exit(f'empreinte illisible pour {ref} : {d}')
+              s = re.sub(r'(image: ' + re.escape(ref) + r')\s*$', r'\1@' + d, s, flags=re.M)
+          for img in re.findall(r'^\s*image:\s*(\S+)', s, re.M):
+              if '@sha256:' not in img and not img.startswith(appli + ':'):
+                  sys.exit(f'image non épinglée dans le compose de la release : {img}')
+          open('docker-compose.yml', 'w', encoding='utf-8').write(s)
+          PY
+          cp deploiement/.env.exemple .env.exemple
+          # la release vX.Y.Z est créée par la publication de la version (script de release) : attente bornée
+          for i in $(seq 1 30); do
+            gh release view "v$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
+            [ "$i" = 30 ] && { echo "release v$V absente"; exit 1; }
+            sleep 20
+          done
+          gh release upload "v$V" "$f" docker-compose.yml .env.exemple --clobber -R "$GITHUB_REPOSITORY"

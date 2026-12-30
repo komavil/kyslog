@@ -1,0 +1,32 @@
+[package]
+name = "page-setup"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Règles, chiffrement et image ISO de la page de préparation du fichier de setup des appliances (WebAssembly)"
+authors = ["Gregory Roche", "Claude Code"]
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_norway = "0.9"
+jsonschema = { version = "0.67", default-features = false }
+regex = "1"
+scrypt = { version = "0.12", default-features = false }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+base64 = "0.22"
+
+# hasard des tables de hachage (jsonschema → ahash) : fonction de la page (cfg getrandom_backend="custom", generer.py)
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

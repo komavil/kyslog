@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# ksocle : coupure automatique de l'interface d'administration (ksocle/coupure.py), état effectif appliqué par root.
+# Gabarit : @APPLI@ = nom de l'appli, @CTL@ = commande <appli>-ctl, @ENV@ = fichier root des réglages de la coupure
+# (<APPLI>_DONNEES, _COUPURE_RACINE, _COUPURE_PORTS, _COUPURE_ADRESSES, _COUPURE_UNITES : jamais l'environnement du
+# service web), @SERVICE@ = service de l'interface, @MONTAGES@ = racine et données (disque de données monté avant).
+# Installé par l'appli dans son image (/usr/lib/systemd/system/@APPLI@-coupure.service), activé. Au démarrage après le
+# pare-feu et AVANT l'interface ; de nouveau à chaque relance (PartOf) ou rechargement (ReloadPropagatedFrom) de
+# nftables.service : un « flush ruleset » ne rouvre jamais une interface coupée.
+[Unit]
+Description=@APPLI@ : coupure automatique de l'interface d'administration (règle réseau selon l'état)
+After=nftables.service local-fs.target
+Before=@SERVICE@
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+RequiresMountsFor=@MONTAGES@
+ConditionPathExists=@CTL@
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=@ENV@
+ExecStart=@CTL@ coupure appliquer
+ExecReload=@CTL@ coupure appliquer
+
+[Install]
+WantedBy=multi-user.target nftables.service

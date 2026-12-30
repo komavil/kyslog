@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Unité commune du service ; ce qui est propre à l'appli : @APPLI@.service.d/*.conf.
+[Unit]
+Description=@APPLI@ : service et interface HTTPS
+# socle-config-arret : à l'arrêt, les réglages en service sont relus une fois ce service arrêté
+After=network-online.target @APPLI@-premier.service @APPLI@-socle.service @APPLI@-coupure.service socle-config-arret.service
+Wants=network-online.target @APPLI@-socle.service @APPLI@-coupure.service
+Requires=@APPLI@-premier.service
+# jamais sans pare-feu : sans lui, 8443 serait joignable en direct (revue de sécurité S1-10)
+Requires=nftables.service
+After=nftables.service
+OnFailure=@APPLI@-echec.service
+
+[Service]
+Environment=@VARIABLE@_VEX=/usr/share/@APPLI@/vex.cdx.json:/usr/lib/socle-immuable/vex.cdx.json
+User=@COMPTE@
+Group=@COMPTE@
+# paramètres et compte initial : écrits par root depuis la configuration signée (@APPLI@-premier, en RAM,
+# /run/@APPLI@-env, root 0600) ; lus par systemd, jamais par le service lui-même
+EnvironmentFile=/run/@APPLI@-env/@APPLI@.env
+Environment=PYTHONPATH=/usr/lib/@APPLI@:/usr/lib/@APPLI@/site-packages
+# code d'enrôlement affiché sur la console de la machine : l'assistant y renvoie (ksocle 0.5.3)
+Environment=@VARIABLE@_APPLIANCE=1
+# accès scellés (ksocle.sceau) : copie qui fait foi demandée au moteur root ; clé des sessions en RAM, jamais sur le disque
+# de données. Ici seulement : ni @APPLI@-ctl ni une installation hors appliance n'ont ces variables
+Environment=@VARIABLE@_SCEAU_SOCK=/run/@APPLI@-socle/socle.sock
+Environment=@VARIABLE@_CLE_SESSION=/run/@APPLI@/session.key
+# pause posée par root juste avant la mise en service d'une mise à jour : aucun nouveau travail (app/travaux.py)
+Environment=@VARIABLE@_PAUSE=/run/@APPLI@-socle/pause.json
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=/run/@APPLI@
+Environment=TMPDIR=/run/@APPLI@
+WorkingDirectory=/usr/lib/@APPLI@
+# un seul processus (base SQLite, tâches de fond) ; HTTPS par uvicorn avec le certificat du disque de données
+ExecStart=/usr/bin/python3 -P -s -m uvicorn @PAQUET@.@ENTREE@:app --host 0.0.0.0 --port @PORT@ --workers 1 --no-server-header --ssl-certfile /var/lib/@APPLI@/tls/cert.pem --ssl-keyfile /var/lib/@APPLI@/tls/key.pem --timeout-graceful-shutdown 20
+ExecStartPost=+/bin/rm -f /etc/issue.d/@APPLI@-erreur.issue
+RuntimeDirectory=@APPLI@
+RuntimeDirectoryMode=0700
+ReadWritePaths=/var/lib/@APPLI@/data /var/lib/@APPLI@/maj
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# rien d'exécutable hors de l'image : ni /tmp privé, ni /run, ni le disque de données
+# dpkg-query : inventaire des paquets du système pour la page Sécurité (sans lui, leurs failles manqueraient sans rien dire) ;
+# /usr/lib/klibc : shell du socle, rangé sous /usr/lib, interdit à part
+NoExecPaths=/ -/usr/lib/klibc
+ExecPaths=/usr/bin/python3 /usr/bin/python3.13 /usr/bin/dpkg-query /usr/lib /lib /lib64
+# ni mémoire à la fois inscriptible et exécutable, ni outils et bibliothèques du canal invité-hyperviseur VMware :
+# même compromis, le service ne lit pas l'environnement OVF de la VM (propriété du mot de passe de l'appliance ;
+# revue de sécurité S1-03, à contrôler au banc : LAB.md)
+MemoryDenyWriteExecute=yes
+InaccessiblePaths=-/usr/bin/vmware-rpctool -/usr/bin/vmtoolsd -/usr/bin/vmware-toolbox-cmd -/usr/lib/x86_64-linux-gnu/open-vm-tools -/usr/lib/x86_64-linux-gnu/libvmtools.so.0 -/usr/lib/x86_64-linux-gnu/libguestlib.so.0
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ProtectProc=invisible
+PrivateIPC=yes
+UMask=0077
+Restart=on-failure
+RestartSec=3
+KillMode=mixed
+MemoryHigh=60%
+MemoryMax=75%
+TimeoutStopSec=30
+LimitNOFILE=16384
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target

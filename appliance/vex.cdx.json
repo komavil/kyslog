@@ -1,0 +1,157 @@
+{
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.5",
+ "version": 1,
+ "metadata": {
+  "component": {
+   "type": "application",
+   "name": "kyslog",
+   "bom-ref": "kyslog"
+  }
+ },
+ "vulnerabilities": [
+  {
+   "id": "CVE-2026-102266",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "code_not_reachable",
+    "detail": "Vérification d'un jeton OIDC par ksocle (admin/oidc.py) : un seul algorithme est admis, toujours asymétrique ; HS256 et les autres HMAC sont refusés avant tout calcul et les clés sont filtrées par famille."
+   },
+   "affects": [
+    {
+     "ref": "pkg:deb/debian/pyjwt@2.10.1-2%2Bdeb13u1"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2026-102268",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "code_not_reachable",
+    "detail": "Vérification d'un jeton OIDC par ksocle (admin/oidc.py) : un seul algorithme est admis, toujours asymétrique ; HS256 et les autres HMAC sont refusés avant tout calcul et les clés sont filtrées par famille."
+   },
+   "affects": [
+    {
+     "ref": "pkg:deb/debian/pyjwt@2.10.1-2%2Bdeb13u1"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2026-102271",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "code_not_reachable",
+    "detail": "Vérification d'un jeton OIDC par ksocle (admin/oidc.py) : un seul algorithme est admis, toujours asymétrique ; HS256 et les autres HMAC sont refusés avant tout calcul et les clés sont filtrées par famille."
+   },
+   "affects": [
+    {
+     "ref": "pkg:deb/debian/pyjwt@2.10.1-2%2Bdeb13u1"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2026-102272",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "code_not_reachable",
+    "detail": "Vérification d'un jeton OIDC par ksocle (admin/oidc.py) : un seul algorithme est admis, toujours asymétrique ; HS256 et les autres HMAC sont refusés avant tout calcul et les clés sont filtrées par famille."
+   },
+   "affects": [
+    {
+     "ref": "pkg:deb/debian/pyjwt@2.10.1-2%2Bdeb13u1"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2026-102273",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "code_not_reachable",
+    "detail": "Vérification d'un jeton OIDC par ksocle (admin/oidc.py) : un seul algorithme est admis, toujours asymétrique ; HS256 et les autres HMAC sont refusés avant tout calcul et les clés sont filtrées par famille."
+   },
+   "affects": [
+    {
+     "ref": "pkg:deb/debian/pyjwt@2.10.1-2%2Bdeb13u1"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2026-101917",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "code_not_reachable",
+    "detail": "Vérification d'un jeton OIDC par ksocle (admin/oidc.py) : PyJWKClient n'est pas utilisé ; le JWKS est relu au plus une fois par connexion."
+   },
+   "affects": [
+    {
+     "ref": "pkg:deb/debian/pyjwt@2.10.1-2%2Bdeb13u1"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2026-102267",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "code_not_reachable",
+    "detail": "Vérification d'un jeton OIDC par ksocle (admin/oidc.py) : PyJWKClient n'est pas utilisé ; le JWKS est lu par ksocle sans suivre de redirection."
+   },
+   "affects": [
+    {
+     "ref": "pkg:deb/debian/pyjwt@2.10.1-2%2Bdeb13u1"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2026-101918",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "code_not_reachable",
+    "detail": "Vérification d'un jeton OIDC par ksocle (admin/oidc.py) : PyJWKClient n'est pas utilisé ; la charge utile n'est lue qu'après la vérification de la signature."
+   },
+   "affects": [
+    {
+     "ref": "pkg:deb/debian/pyjwt@2.10.1-2%2Bdeb13u1"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2026-102275",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "code_not_reachable",
+    "detail": "Vérification d'un jeton OIDC par ksocle (admin/oidc.py) : aucune clé privée n'est importée d'un JWK, seules les clés publiques du JWKS le sont."
+   },
+   "affects": [
+    {
+     "ref": "pkg:deb/debian/pyjwt@2.10.1-2%2Bdeb13u1"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2026-102274",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "protected_by_mitigating_control",
+    "detail": "Vérification d'un jeton OIDC par ksocle (admin/oidc.py) : une clé RSA mal formée du JWKS rend une erreur 503 traitée, sans arrêt du service ; le JWKS vient du seul fournisseur choisi par l'administrateur, et les autres modes de connexion restent ouverts."
+   },
+   "affects": [
+    {
+     "ref": "pkg:deb/debian/pyjwt@2.10.1-2%2Bdeb13u1"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2026-142228",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "protected_by_mitigating_control",
+    "detail": "Toutes les réponses lues par httpx le sont par ksocle (admin/lecture.py) : aucune compression demandée, réponse compressée refusée avant décodage, octets reçus bornés."
+   },
+   "affects": [
+    {
+     "ref": "pkg:deb/debian/httpx@0.28.1-1"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# ksocle : réapplique l'état de la coupure dès que le service web l'écrit (déclenché par @APPLI@-coupure.path et par
+# @APPLI@-coupure.timer), avec les réglages root de @ENV@.
+[Unit]
+Description=@APPLI@ : coupure automatique, état modifié
+After=nftables.service
+RequiresMountsFor=@MONTAGES@
+ConditionPathExists=@CTL@
+
+[Service]
+Type=oneshot
+EnvironmentFile=@ENV@
+ExecStart=@CTL@ coupure appliquer

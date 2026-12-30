@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="@@CSP@@">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@@TITRE@@</title>
+<link rel="icon" href="@@ICONE@@">
+<script>@@SCRIPT_THEME@@</script>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<header>
+  <img id="logo" alt="" height="28"><span class="nom">@@NOM@@ <small id="t-setup"></small></span>
+  <span class="v">@@VERSION@@</span><span class="sp"></span>
+  <button type="button" id="b-new" data-t="nouveau"></button>
+  <button type="button" id="b-open" data-t="ouvrir"></button><input id="f-open" type="file" accept=".yaml,.yml,.json" hidden>
+  <select id="theme" data-ta="theme"><option value="auto" data-t="auto"></option><option value="light" data-t="clair"></option><option value="dark" data-t="sombre"></option></select>
+  <select id="lang" data-ta="langue"><option value="fr">Français</option><option value="en">English</option></select>
+</header>
+<main>
+  <nav id="nav"></nav>
+  <section id="form"></section>
+  <aside>
+    <div class="row"><b data-t="verification"></b><span id="etat" role="status"></span></div>
+    <ul id="errs"></ul>
+    <div class="row">
+      <button type="button" id="b-save" class="pri" data-t="fichier"></button>
+      <button type="button" id="b-iso" class="pri" data-t="iso"></button>
+    </div>
+    <p id="aide-iso" class="hint"></p>
+    <b data-t="apercu"></b>
+    <pre id="apercu" tabindex="0"></pre>
+  </aside>
+</main>
+<noscript>JavaScript</noscript>
+<script type="application/json" id="config">@@CONFIG@@</script>
+<script type="text/plain" id="wasm">@@WASM@@</script>
+<script type="text/plain" id="licences">@@LICENCES@@</script>
+<script>@@SCRIPT@@</script>
+</body>
+</html>

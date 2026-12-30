@@ -1,0 +1,4 @@
+# Fichiers du socle que l'image de kyslog remplace (un chemin par ligne). L'empreinte de chacun est inscrite au
+# manifeste : un socle qui les change demande une image de kyslog reconstruite.
+/etc/issue
+/etc/nftables.conf

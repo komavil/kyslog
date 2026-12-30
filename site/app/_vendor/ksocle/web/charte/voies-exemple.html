@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="fr" data-appli="exemple">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ksocle — mise en service d'une mise à jour</title>
+<script src="../socle/prefs.js"></script>
+<link rel="stylesheet" href="charte.css">
+<link rel="stylesheet" href="../socle/socle.css">
+<link rel="stylesheet" href="../socle/setup.css">
+<link rel="stylesheet" href="../socle/aide.css">
+<!-- noyau minimal d'une appli + API simulée en mémoire, AVANT les fichiers du socle (I18N, t(), api()…) -->
+<script src="acces-exemple.js"></script>
+<script src="../socle/i18n.js"></script>
+<script src="../socle/setup.js"></script>
+<script src="../socle/aide.js"></script>
+<script src="../socle/socle.js"></script>
+<script src="../socle/voies.js"></script>
+<script src="voies-exemple.js"></script>
+</head>
+<body>
+<!-- Exemple de la mise en service d'une mise à jour (socle/voies.js) dans la page « Système immuable » d'une appliance :
+     vrais écrans, API simulée (voies-exemple.js), données fictives, rien n'est envoyé.
+     Paramètres : ?lang=fr|en ; ?cas=attente (défaut) | occupe | bloque | rien | noyau | premiere | complet | cours | reussie |
+     repli | retour | annulee ; confirmation acceptée : machine « exemple-01 », mot de passe « exemple ». -->
+<header class="topbar" id="topbar">
+  <a class="brand" href="#/access"><span class="logo">APP</span><span class="product">exemple</span></a>
+  <span class="host-chip">exemple-01 · 1.0.0</span>
+  <span class="topbar-spacer"></span>
+  <div class="tb-user-zone"><button class="tb-user" id="tb-user" type="button" aria-expanded="false"><span class="avatar">A</span>
+    <span class="tb-ident">admin</span></button></div>
+</header>
+<div class="shell" id="shell">
+  <nav class="sidenav" id="sidenav">
+    <div class="nav-group" id="nav-app"></div>
+    <div class="nav-group" id="nav-admin"></div>
+  </nav>
+  <main class="main"><div class="page" id="page"></div></main>
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

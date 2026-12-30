@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+   Socle — bouton « Setup » de la barre du haut et assistant de configuration (setup.js). S'appuie sur les variables
+   de la charte (charte.css) ; la barre du haut est noire dans les deux thèmes, d'où des couleurs fixes pour le bouton.
+   Halo doux qui respire (2,4 s) tant que l'assistant n'est pas fini ; coupé par prefers-reduced-motion (pastille fixe). */
+.tb-setup { --setup-accent: #4aaed9; --setup-halo: rgba(74, 174, 217, .45); display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px 0 10px; margin-right: 8px; font: inherit; font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #ffffff; background: transparent; border: 1px solid var(--setup-accent); border-radius: var(--r, 3px); cursor: pointer; white-space: nowrap; align-self: center; }
+.tb-setup[hidden] { display: none; }
+.tb-setup .ico { width: 16px; height: 16px; color: var(--setup-accent); }
+.tb-setup:hover { background: #1b2a32; }
+.tb-setup:focus-visible { outline: 2px solid #7fcbf2; outline-offset: 2px; }
+.tb-setup-pastille { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--setup-accent); color: #0e1a20; font-size: 12px; font-weight: 700; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.tb-setup.pulse { animation: ks-setup-halo 2.4s ease-in-out infinite; }
+@keyframes ks-setup-halo {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(74, 174, 217, 0); }
+  50% { box-shadow: 0 0 0 4px var(--setup-halo), 0 0 12px 2px rgba(74, 174, 217, .25); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tb-setup.pulse { animation: none; box-shadow: 0 0 0 2px var(--setup-halo); }
+}
+
+/* assistant : cadre .wiz de la charte, étapes cliquables */
+.ks-setup-wiz { min-height: 460px; }
+.wiz-etape-btn { display: flex; gap: 10px; align-items: center; width: 100%; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
+.ks-setup-wiz .wiz-etape { padding: 0; }
+.ks-setup-wiz .wiz-etape-btn { padding: 9px 16px; }
+.ks-setup-wiz .wiz-etape:not(.cur) .wiz-etape-btn:hover { background: var(--hover); }
+.wiz-etape-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.ks-setup-wiz .wiz-main:focus { outline: none; }
+.ks-setup-pos { margin: 0 0 4px; font-size: 12px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: var(--text-2); }
+.ks-setup-wiz .resultat { margin: 0 0 14px; }
+.ks-setup-ecran { margin: 0 0 16px; min-width: 0; }
+.ks-setup-ecran > .ph .ph-txt { display: none; }       /* page intégrée : le titre est celui de l'étape */
+.ks-setup-ecran > .ph:not(:has(.ph-actions)) { display: none; }
+.ks-setup-actions { border-top: 1px solid var(--line-soft); padding-top: 14px; }
+.ks-setup-espace { flex: 1; }

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Mises à jour proposées (pull requests) des actions épinglées par SHA et des images de base épinglées par empreinte
+# (revue ksocle-maj 0.1.0) : rien n'est fusionné tout seul.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

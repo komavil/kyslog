@@ -1,0 +1,4 @@
+#!/bin/sh
+# kyslog-ctl : console de l'appliance kyslog (root) : moteur commun ksocle.appliance, déclaration kyslog_socle. -P : pas le dossier
+# courant ; -B : rien d'écrit à côté du code ; -s : pas le site Python de l'utilisateur ; PYTHONPATH limité à la déclaration et à ksocle, jamais au code de l'appli.
+PYTHONPATH=/usr/lib/kyslog-socle:/usr/lib/kyslog/app/_vendor exec /usr/bin/python3 -B -P -s -m ksocle.appliance kyslog_socle "$@"

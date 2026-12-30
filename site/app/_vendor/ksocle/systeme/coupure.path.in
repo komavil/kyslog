@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# ksocle : surveille l'état écrit par le service web (@ETAT@ = <données>/securite/coupure.json) ; root applique la
+# règle réseau en quelques secondes après la détection, et l'enregistre hors de portée du service web.
+[Unit]
+Description=@APPLI@ : coupure automatique, surveillance de l'état
+
+[Path]
+PathChanged=@ETAT@
+Unit=@APPLI@-coupure-maj.service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[Unit]
+Description=@APPLI@ : système immuable, dernière configuration signée réappliquée avant le réseau (nom, domaine, fuseau, NTP, cartes et VLAN, syslog distant)
+DefaultDependencies=no
+# sans dépendances par défaut, l'arrêt ne l'atteint pas : elle resterait « active » d'une racine à l'autre pendant un
+# soft-reboot et la configuration (adresse IP) ne serait pas réappliquée
+Conflicts=shutdown.target
+ConditionKernelCommandLine=boot=socle
+After=local-fs.target systemd-tmpfiles-setup.service socle-console-reprise.service socle-config-choix.service
+Before=network-pre.target systemd-networkd.service systemd-timesyncd.service rsyslog.service @APPLI@-premier.service @APPLI@.service sysinit.target shutdown.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/
+ExecStart=/usr/sbin/@APPLI@-ctl socle-config
+RemainAfterExit=yes
+TimeoutStartSec=180
+
+[Install]
+WantedBy=sysinit.target

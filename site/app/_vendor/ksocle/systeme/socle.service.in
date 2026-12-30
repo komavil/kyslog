@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[Unit]
+Description=@APPLI@ : moteur root du système immuable (socket local /run/@APPLI@-socle/socle.sock, liste fermée d'actions)
+ConditionKernelCommandLine=boot=socle
+After=local-fs.target @APPLI@-socle-config.service
+Before=@APPLI@.service
+
+[Service]
+# moteur root : épargné par le tueur de mémoire avant le service
+OOMScoreAdjust=-500
+ExecStart=/usr/sbin/@APPLI@-ctl socle-agent
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+# le moteur monte l'ESP, écrit des partitions et demande des redémarrages : seul ce dont il ne se sert pas est retiré
+# (revue de sécurité S1-07)
+# module des chaînes SMBIOS (contrôle d'intégrité) chargé ici, le moteur n'en a plus le droit
+ExecStartPre=+-/usr/sbin/modprobe -q dmi_sysfs
+CapabilityBoundingSet=~CAP_SYS_MODULE CAP_SYS_PTRACE CAP_SYS_RAWIO CAP_SYS_TIME CAP_SYS_PACCT CAP_BPF CAP_PERFMON CAP_WAKE_ALARM
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_ALG
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @debug @module @obsolete @swap
+SystemCallErrorNumber=EPERM
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+
+[Install]
+WantedBy=multi-user.target

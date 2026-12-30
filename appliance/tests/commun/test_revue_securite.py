@@ -1,0 +1,312 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Non-régression de la revue de sécurité de l'appliance 1.7.1 : un test par
+constat corrigé côté appliance (moteur root, socle commun, unités systemd, chaîne de construction).
+
+Lancer : python3 -m pytest appliance/tests -q (depuis la racine du dépôt)."""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import threading
+
+import pytest
+
+from test_appliance import APPLIANCE, D, NOM, RACINE, VENDOR, env, json_seul, module, unite  # noqa: F401  (fixture env réutilisée)
+
+CONF = {'machine': f'{NOM}-01a', 'utilisateur': 'adm', 'secret': 'un-mot-de-passe-long'}
+
+
+# ============================================================================================== S1-01
+def test_s1_01_integrite_ne_bloque_pas_sur_une_fifo(env, monkeypatch):
+    """Entre lstat (fichier ordinaire) et l'ouverture, le compte du service remplace le fichier par une FIFO : le
+    contrôle d'intégrité ne doit ni bloquer ni la lire."""
+    _, s, t = env
+    d = t / 'donnees' / 'persiste'
+    d.mkdir(parents=True)
+    (d / 'ordinaire').write_bytes(b'donnee')
+    os.mkfifo(d / 'piege')
+    vrai_lstat = os.lstat
+    faux = vrai_lstat(d / 'ordinaire')
+    monkeypatch.setattr(s.os, 'lstat', lambda p, *a, **k: faux if str(p).endswith('piege') else vrai_lstat(p, *a, **k))
+    res = []
+    th = threading.Thread(target=lambda: res.append(s.scan_executables(str(t / 'donnees'))), daemon=True)
+    th.start()
+    th.join(5)
+    try:
+        assert not th.is_alive(), 'scan_executables bloqué sur une FIFO'
+        assert res == [[]]
+    finally:
+        if th.is_alive():                 # débloque le fil pour ne pas laisser le test pendu
+            fd = os.open(d / 'piege', os.O_WRONLY | os.O_NONBLOCK)
+            os.close(fd)
+
+
+def test_s1_01_elf_toujours_detecte_et_lien_ignore(env):
+    _, s, t = env
+    d = t / 'donnees' / 'persiste'
+    d.mkdir(parents=True)
+    (d / 'binaire').write_bytes(b'\x7fELF' + b'\0' * 12)
+    os.symlink('/bin/sh', d / 'lien')
+    assert s.scan_executables(str(t / 'donnees')) == ['/persiste/binaire (binaire ELF)']
+
+
+def test_s1_01_controle_planifie_borne_dans_le_temps():
+    u = (APPLIANCE / 'socle-immuable' / 'systemd' / 'socle-integrite.service').read_text()
+    assert re.search(r'^TimeoutStartSec=\S+', u, re.M)
+
+
+# ============================================================================================== S1-02
+@pytest.mark.parametrize('nv', [
+    {'console': {'actif': False}},
+    {'console': {'inactivite_min': 60}},
+    {'console': {'delai_confirmation_s': 600}},
+    {'configuration': {'sauvegarde_arret': False}},
+    {'configuration': {'choix_demarrage': False}},
+    {'configuration': {'retention': 1}},
+])
+def test_s1_02_affaiblissements_console_et_configuration(env, nv):
+    m, s, _ = env
+    assert m.affaiblit(s.reglages(), nv) is True
+
+
+def test_s1_02_renforcements_sans_confirmation(env):
+    m, s, _ = env
+    r = s.reglages()
+    for nv in ({'console': {'inactivite_min': 1}}, {'console': {'actif': True}},
+               {'configuration': {'retention': 365}}, {'configuration': {'sauvegarde_arret': True}}):
+        assert m.affaiblit(r, nv) is False, nv
+
+
+def test_s1_02_console_coupee_exige_la_confirmation(env):
+    m, s, _ = env
+    m.confirmation_definir('un-mot-de-passe-long', 'test')
+    s.VERIFICATEUR = m.verificateur
+    with pytest.raises(s.SocleErreur):
+        m.op('reglages_ecrire', reglages={'console': {'actif': False}})
+
+
+# ============================================================================================== S1-03
+@json_seul
+def test_s1_03_mot_de_passe_d_origine_ne_confirme_que_son_changement(env):
+    m, s, _ = env
+    signer_ = module('cycle')._enregistrer(m.FORMAT.valider({}), 'essai', 'test')
+    assert signer_['n'] == 1
+    m.confirmation_definir('un-mot-de-passe-long', 'premier démarrage')
+    s.VERIFICATEUR = m.verificateur
+    assert m.mdp_a_changer() is True
+    for action, args in (('config_ecrire', {'modif': {'syslog': 'journal.exemple.lan'}}),
+                         ('maj_lancer', {}), ('nettoyage', {}), ('config_retour', {'n': 1}),
+                         ('basculer', {'version': '1.2.3'}), ('acces_systeme_ouvrir', {'duree': '1h', 'ssh': True}),
+                         ('root_mot_de_passe', {'nouveau': 'un-mot-de-passe-root'}), ('cles_ssh', {'cles': []}),
+                         ('reinitialiser', {'choix': 'donnees'}),
+                         ('reinstaller', {'disk': '/dev/sdb'}),
+                         ('reglages_ecrire', {'reglages': {'integrite': {'actif': False}}})):
+        with pytest.raises(m.Refus, match='mot de passe'):
+            m.op(action, confirmation=dict(CONF), auteur='adm', **args)
+    # seul le changement passe, avec l'ancien mot de passe ; ensuite les actions sont permises
+    assert m.op('confirmation_changer', nouveau='un-nouveau-mot-de-passe', confirmation=dict(CONF),
+                auteur='adm') == {'change': True}
+    assert m.mdp_a_changer() is False
+    r = m.op('config_ecrire', modif={'syslog': 'journal.exemple.lan'}, auteur='adm',
+             confirmation={**CONF, 'secret': 'un-nouveau-mot-de-passe'})
+    assert r['n'] == 2
+
+
+def test_s1_03_reset_admin_aussi_a_changer(env):
+    m, _, _ = env
+    m.confirmation_definir('un-mot-de-passe-long', 'reset-admin')
+    assert m.mdp_a_changer() is True
+
+
+def test_s1_03_service_sans_memoire_wx_ni_canal_vmware():
+    s = unite(f'{NOM}.service')['Service']
+    assert s['MemoryDenyWriteExecute'] == 'yes'
+    caches = s['InaccessiblePaths'].split()
+    assert '-/usr/bin/vmware-rpctool' in caches and '-/usr/lib/x86_64-linux-gnu/libguestlib.so.0' in caches
+
+
+# ============================================================================================== S1-04
+def test_s1_04_alerte_danger_acquittee_avec_confirmation(env):
+    m, s, _ = env
+    m.confirmation_definir('un-mot-de-passe-long', 'test')
+    s.VERIFICATEUR = m.verificateur
+    m.alerte('socle-integrite', 'danger', 'fichier exécutable sur le disque de données')
+    m.alerte('socle-maj', 'warning', 'mise à jour disponible')
+    with pytest.raises(s.SocleErreur):
+        m.op('alerte_lever', code='socle-integrite', auteur='adm')
+    assert 'socle-integrite' in m.alertes()
+    m.op('alerte_lever', code='socle-maj', auteur='adm')             # alerte ordinaire : sans confirmation
+    assert 'socle-maj' not in m.alertes()
+    m.op('alerte_lever', code='socle-integrite', auteur='adm', confirmation=dict(CONF))
+    assert 'socle-integrite' not in m.alertes()
+
+
+# ============================================================================================== S1-08
+@json_seul
+def test_s1_08_motif_sur_une_ligne(env):
+    m, s, _ = env
+    module('cycle')._enregistrer(m.FORMAT.valider({}), 'essai', 'test')
+    m.confirmation_definir('un-mot-de-passe-long', 'test')
+    s.VERIFICATEUR = m.verificateur
+    m.op('config_ecrire', modif={'syslog': 'journal.exemple.lan'}, auteur='adm', motif='a\nfaux journal\r\x1b[2J',
+         confirmation=dict(CONF))
+    motif = s.config_liste()[0]['motif']
+    assert motif.startswith('a faux journal') and not re.search(r'[\x00-\x1f\x7f]', motif)
+    assert m._motif('a\nb', 'd') == 'a b' and m._motif('\n', 'défaut') == 'défaut'
+
+
+# ============================================================================================== S1-10
+def test_s1_10_service_lie_au_pare_feu():
+    u = unite(f'{NOM}.service')['Unit']
+    assert 'nftables.service' in u['Requires'].split() and 'nftables.service' in u['After'].split()
+
+
+# ============================================================================================== chaîne de construction
+def _build() -> str:
+    return (APPLIANCE / 'build-appli.sh').read_text()
+
+
+def test_s2_01_cle_de_signature_jamais_sans_phrase_de_passe():
+    b = _build()
+    assert "--passphrase ''" not in b and '--passphrase ""' not in b
+    # gestes de création de la clé : doc technique et fichier des gestes à faire à la main, absents de la copie publique
+    doc = RACINE / 'docs' / 'systeme-immuable.md'
+    assert doc.is_file() or not (RACINE / '.publication-ignore').is_file()
+    for f in (*([doc] if doc.is_file() else []), *RACINE.glob('commandes-*.txt')):
+        cg = f.read_text()
+        assert not re.search(r'--export-secret-keys[^\n]*>', cg), f'{f.name} : export en clair de la clé privée'
+        assert "--passphrase ''" not in cg and ' sign never' not in cg, f.name
+
+
+def test_s2_01_cle_privee_ignoree_par_git():
+    r = subprocess.run(['git', '-C', str(RACINE), 'check-ignore', '-q', f'{NOM}-signing-secret.asc'])
+    if r.returncode == 128:
+        pytest.skip('pas de dépôt git')
+    assert r.returncode == 0
+
+
+def test_s2_03_dossier_de_travail_controle():
+    b = _build()
+    i_build, i_tmp = b.index('install -d -m 0700 -o root -g root "$BUILD"'), b.index('mktemp -d "$BUILD/')
+    assert i_build < i_tmp and '[ ! -L "$BUILD" ]' in b and 'stat -c %u:%a "$BUILD"' in b
+
+
+def test_s2_04_provenance_arbre_propre_et_git_archive():
+    b = _build()
+    assert 'status --porcelain --untracked-files=all' in b and re.search(r'git (-c safe\.directory="\$RACINE" )?-C "\$RACINE" archive', b)
+    assert 'echo inconnu' not in b
+    assert not re.search(rf'cp -r "\$RACINE/(site|backend|server)/{D.paquet}"', b) and 'cp -r "$ICI/' + NOM + '_socle"' not in b
+
+
+def test_s2_05_livrables_signes():
+    b = _build()
+    assert f'signer "$OUT/{NOM}_$V.manifeste"' in b and 'signer "$OUT/SHA256SUMS"' in b
+    assert 'gpgv --keyring' in b and '"$OUT/SHA256SUMS.gpg"' in b
+    assert re.search(r'MemoryDenyWriteExecute=yes', b)       # durcissement contrôlé dans l'image (S1-03)
+
+
+def test_s2_05_script_toujours_valide():
+    assert subprocess.run(['bash', '-n', str(APPLIANCE / 'build-appli.sh')]).returncode == 0
+
+
+# ============================================================================================== S2-07
+def test_s2_07_noyau_verrouille():
+    """Verrou posé par l'initramfs du socle, sauf image à modules noyau."""
+    t = (APPLIANCE / 'socle-immuable' / 'initramfs' / 'socle-couches').read_text()
+    assert "echo integrity" in t and "grep -q '^NOYAU='" in t
+    assert 'couche_verrouiller' in (APPLIANCE / 'socle-immuable' / 'initramfs' / 'socle').read_text()
+    assert 'construire-couche.sh" modules' not in _build()
+
+
+# ============================================================================================== S2-02
+def test_s2_02_ksocle_avec_bornes_kbak():
+    """Copie figée de ksocle ≥ 0.4.1 : décompression .kbak plafonnée et paramètres scrypt de la norme seulement."""
+    vendor = VENDOR
+    kbak = (vendor / 'ksocle' / 'kbak.py').read_text()
+    assert 'KBAK_MAX_DECOMPRESSE' in kbak and 'trop_gros' in kbak
+    v = re.search(r"^__version__ = '([0-9.]+)'", (vendor / 'ksocle' / '__init__.py').read_text(), re.M).group(1)
+    assert tuple(int(x) for x in v.split('.')) >= (0, 4, 1)
+
+# ============================================================================================== restes de la revue, corrigés
+def test_s1_06_compte_du_service_aussi_enferme_que_le_service(env, monkeypatch):
+    m, _, _ = env
+    vus = []
+    monkeypatch.setattr(m, '_run', lambda cmd, *a, **k: vus.append(cmd) or subprocess.CompletedProcess(cmd, 0, '', ''))
+    m.en_compte(['/usr/bin/python3', '-c', 'pass'], 60, env={'A': 'b c'})
+    cmd = vus[0]
+    avant, apres = cmd[:cmd.index('--')], cmd[cmd.index('--') + 1:]
+    assert avant[0] == 'systemd-run' and '--wait' in avant and '--expand-environment=no' in avant
+    assert ([x for x in avant if x.startswith(('--uid', '--gid'))] == ([f'--uid={m.UID}', f'--gid={m.GID}'] if m.UID else [])
+            and '--property=RuntimeMaxSec=65' in avant)
+    assert '--property=DefaultDependencies=no' in avant          # sinon blocage pendant le démarrage
+    assert apres[:2] == ['/usr/bin/env', '-i'] and 'A=b c' in apres and apres[-3:] == ['/usr/bin/python3', '-c', 'pass']
+    props = dict(x.split('=', 2)[1:] for x in avant if x.startswith('--property='))
+    svc = unite(f'{NOM}.service')['Service']
+    for cle in ('NoNewPrivileges', 'ProtectSystem', 'ProtectHome', 'PrivateDevices', 'ProtectKernelTunables',
+                'ProtectKernelModules', 'ProtectKernelLogs', 'ProtectControlGroups', 'ProtectClock', 'ProtectHostname',
+                'RestrictSUIDSGID', 'RestrictNamespaces', 'RestrictRealtime', 'LockPersonality', 'SystemCallArchitectures',
+                'ProtectProc', 'PrivateIPC', 'MemoryDenyWriteExecute', 'NoExecPaths', 'UMask'):
+        if cle in D.assouplir:                             # écart du service : jamais étendu aux commandes de root
+            assert props[cle] == 'yes', cle
+        else:
+            assert props[cle] == svc[cle], cle
+    # jamais plus large que le service : un complément de l'appli ne profite pas aux commandes de root
+    assert props['SystemCallFilter'] == '@system-service' == svc['SystemCallFilter'].split()[0]
+    # /tmp en propre même pendant l'arrêt, quand tmp.mount s'arrête déjà
+    assert props['PrivateTmp'] == 'disconnected'
+    assert props['PrivateNetwork'] == 'yes' and props['RestrictAddressFamilies'] == 'AF_UNIX' and props['ReadWritePaths'] == m.DONNEES_APP
+
+
+def test_s1_07_moteur_root_sans_ce_dont_il_ne_se_sert_pas():
+    s = unite(f'{NOM}-socle.service')['Service']
+    assert s['ExecStartPre'].startswith('+-') and 'dmi_sysfs' in s['ExecStartPre']
+    assert s['CapabilityBoundingSet'].startswith('~') and 'CAP_SYS_MODULE' in s['CapabilityBoundingSet']
+    assert 'CAP_SYS_ADMIN' not in s['CapabilityBoundingSet'] and 'CAP_SYS_BOOT' not in s['CapabilityBoundingSet']
+    assert s['SystemCallFilter'].startswith('~') and '@module' in s['SystemCallFilter']
+    assert not {'@mount', '@reboot', '@privileged'} & set(s['SystemCallFilter'].lstrip('~').split())
+    assert {'AF_UNIX', 'AF_NETLINK', 'AF_ALG'} <= set(s['RestrictAddressFamilies'].split())
+    assert s['LockPersonality'] == s['RestrictRealtime'] == s['MemoryDenyWriteExecute'] == 'yes'
+
+
+def test_s1_09_alertes_simultanees_aucune_perdue(env):
+    m, _, _ = env
+    codes = [f'essai-{i}' for i in range(24)]
+    fils = [threading.Thread(target=m.alerte, args=(c, 'warning', 'x')) for c in codes]
+    [f.start() for f in fils]
+    [f.join() for f in fils]
+    assert set(codes) <= set(m.alertes())
+    fils = [threading.Thread(target=m.lever_alerte, args=(c,)) for c in codes[:12]] + [
+        threading.Thread(target=m.alerte, args=(f'neuve-{i}', 'danger', 'x')) for i in range(12)]
+    [f.start() for f in fils]
+    [f.join() for f in fils]
+    d = m.alertes()
+    assert not set(codes[:12]) & set(d) and {f'neuve-{i}' for i in range(12)} <= set(d)
+
+
+def test_s3_12_un_compte_ne_bloque_pas_les_autres(env):
+    m, _, _ = env
+    m.confirmation_definir('un-mot-de-passe-long', 'test')
+    for _ in range(12):
+        assert m.verificateur('fautif', 'faux', {}) is False
+    assert m.verificateur('fautif', 'un-mot-de-passe-long', {}) is False
+    assert m.verificateur('autre', 'un-mot-de-passe-long', {}) is True
+    for i in range(80):                       # noms inventés par un service compromis : plafond commun
+        m.verificateur(f'nom{i}', 'faux', {})
+    assert m.verificateur('encore-un', 'un-mot-de-passe-long', {}) is False
+    assert len(m._ECHECS) == m.ECHECS_TOUS_MAX
+
+
+def test_resolution_de_noms_locale_coupee():
+    b = (APPLIANCE / 'build-appli.sh').read_text(encoding='utf-8')
+    assert 'LLMNR=no' in b and 'MulticastDNS=no' in b and 'resolved.conf.d' in b
+
+
+def test_s2_10_bibliotheque_commune_controlee_a_la_construction():
+    b = (APPLIANCE / 'build-appli.sh').read_text(encoding='utf-8')
+    assert 'ksocle.integrite()' in b and f'/{D.paquet}/_vendor' in b
+    v = VENDOR
+    r = subprocess.run([sys.executable, '-B', '-P', '-c', f'import sys; sys.path.insert(0, {str(v)!r}); import ksocle; '
+                        'r = ksocle.integrite(); sys.exit(0 if r["ok"] else str(r))'], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

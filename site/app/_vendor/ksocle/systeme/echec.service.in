@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[Unit]
+Description=@APPLI@ : affiche sur la console de la VM la cause d'un arrêt du service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'mkdir -p /etc/issue.d && { echo "@APPLI@ - le service est arrete en erreur ; dernieres lignes du journal :"; journalctl -u @APPLI@ -u @APPLI@-socle -n 8 -o cat --no-pager | cut -c1-150; echo; } > /etc/issue.d/@APPLI@-erreur.issue'

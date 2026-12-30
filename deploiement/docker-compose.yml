@@ -1,0 +1,157 @@
+# kyslog — déploiement autonome (Docker Compose v2). Lancer ./installer.sh, ou : cp .env.exemple .env ; docker compose up -d
+# Mise à jour par le bouton de la page Mises à jour : service ksocle-maj (profil maj, plus bas).
+# Image publique ghcr.io/komavil/kyslog (amd64, arm64). Mise à jour : docker compose pull && docker compose up -d
+# Construire depuis les sources à la place : docker compose -f docker-compose.yml -f docker-compose.source.yml up -d --build
+# Interface : http://<hôte>:${KYSLOG_PORT_HTTP} (mettre un reverse-proxy TLS devant pour un accès hors du réseau local).
+# Premier accès : assistant de premier démarrage, code d'enrôlement affiché par ./installer.sh ou `docker logs kyslog`
+# (ou compte créé depuis le secret kyslog_admin_password, voir KYSLOG_ADMIN_PASSWORD_FILE). Secours :
+# docker exec kyslog kyslog-ctl reset-admin
+name: kyslog
+services:
+  kyslog-init:                       # une fois : donne le dossier de données à l'utilisateur non-root du conteneur
+    image: busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    command: ["sh", "-c", "mkdir -p /data && chown 1000:1000 /data && chmod 700 /data"]
+    volumes:
+    - ${KYSLOG_DONNEES:-./donnees}:/data
+    network_mode: none
+    restart: "no"
+  kyslog:
+    image: ghcr.io/komavil/kyslog:${KYSLOG_VERSION:-latest}
+    container_name: kyslog
+    # stable host name: used in the names of the application backup files (.kbak) and by their retention
+    hostname: ${KYSLOG_HOSTNAME:-kyslog}
+    restart: unless-stopped
+    depends_on:
+      kyslog-init:
+        condition: service_completed_successfully
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+      KYSLOG_ADMIN_USER: ${KYSLOG_ADMIN_USER:-kyslog-admin}
+      KYSLOG_ADMIN_TOTP: ${KYSLOG_ADMIN_TOTP:-false}
+      # mot de passe administrateur : décommenter le secret ci-dessous (fichier hors compose, jamais en clair ici)
+      # KYSLOG_ADMIN_PASSWORD_FILE: /run/secrets/kyslog_admin_password
+      KYSLOG_ADRESSE_ANNONCEE: ${KYSLOG_ADRESSE_ANNONCEE:-}
+      KYSLOG_PORT_PUBLIE: ${KYSLOG_PORT_SYSLOG:-514}
+      KYSLOG_RETENTION_JOURS: ${KYSLOG_RETENTION_JOURS:-30}
+      # garde-fous (vide = valeur par défaut de kyslog, voir README) : taille de la base, espace libre, file, TCP
+      KYSLOG_BASE_MAX_GO: ${KYSLOG_BASE_MAX_GO:-}
+      KYSLOG_RESERVE_LIBRE_MO: ${KYSLOG_RESERVE_LIBRE_MO:-}
+      KYSLOG_FILE_MAX_MO: ${KYSLOG_FILE_MAX_MO:-}
+      KYSLOG_TCP_PAR_IP: ${KYSLOG_TCP_PAR_IP:-}
+      KYSLOG_TCP_INACTIVITE_S: ${KYSLOG_TCP_INACTIVITE_S:-}
+      KYSLOG_TCP_TRAME_S: ${KYSLOG_TCP_TRAME_S:-}
+      KYSLOG_CLE_PASSERELLE: ${KYSLOG_CLE_PASSERELLE:-}
+      # ou depuis un secret Docker (variable ci-dessus laissée vide ; décommenter aussi secrets: plus bas) :
+      # KYSLOG_CLE_PASSERELLE_FILE: /run/secrets/kyslog_cle_passerelle
+    volumes:
+    - ${KYSLOG_DONNEES:-./donnees}:/data
+    - ksocle-maj-jeton:/run/ksocle-maj:ro     # jeton du service de mise à jour (profil maj), jamais le socket
+    tmpfs:
+    - /tmp:size=32m,mode=1777
+    read_only: true
+    ports:
+    - ${KYSLOG_ECOUTE_HTTP:-0.0.0.0}:${KYSLOG_PORT_HTTP:-8080}:8080
+    - ${KYSLOG_PORT_SYSLOG:-514}:5514/udp
+    - ${KYSLOG_PORT_SYSLOG:-514}:5514/tcp
+    # secrets:
+    # - kyslog_admin_password
+    # - kyslog_cle_passerelle
+    mem_limit: 384m
+    pids_limit: 128
+    networks:
+    - default
+    - maj
+    cap_drop:
+    - ALL
+    security_opt:
+    - no-new-privileges:true
+  # ---------------------------------------------------------------- mise à jour par le bouton (désactivée par défaut)
+  # Activer : docker compose --profile maj up -d   (ou COMPOSE_PROFILES=maj dans .env). Sans elle, la page Mises à
+  # jour affiche « version X disponible » et la commande docker compose pull && docker compose up -d.
+  # Seul ksocle-maj-proxy monte le socket Docker (le « :ro » d'un socket ne limite pas l'API : c'est le proxy qui
+  # filtre méthode, chemin, requête et corps, pour ce projet, ce dépôt et ces services seulement) ; ksocle-maj ne sait
+  # que passer les conteneurs « kyslog » de ce projet à une version plus récente de ghcr.io/komavil/kyslog,
+  # vérifier leur santé et revenir en arrière ; kyslog ne lui parle qu'avec le jeton du volume ksocle-maj-jeton.
+  ksocle-maj-init:                  # une fois : volume du jeton à l'utilisateur de ksocle-maj
+    image: busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    profiles: [maj]
+    command: ["sh", "-c", "chown 10001:10001 /run/ksocle-maj && chmod 755 /run/ksocle-maj"]
+    volumes:
+    - ksocle-maj-jeton:/run/ksocle-maj
+    network_mode: none
+    cap_drop:
+    - ALL
+    cap_add:
+    - CHOWN
+    - FOWNER
+    security_opt:
+    - no-new-privileges:true
+    restart: "no"
+  ksocle-maj:
+    image: ghcr.io/komavil/ksocle-maj:0.1.1
+    profiles: [maj]
+    restart: unless-stopped
+    depends_on:
+      ksocle-maj-init:
+        condition: service_completed_successfully
+      ksocle-maj-proxy:
+        condition: service_healthy
+    environment:
+      KSOCLE_MAJ_PROJET: kyslog
+      KSOCLE_MAJ_DEPOT: ghcr.io/komavil/kyslog
+      KSOCLE_MAJ_SERVICES: kyslog
+      KSOCLE_MAJ_SOURCE: https://github.com/komavil/kyslog
+      KSOCLE_MAJ_DOCKER: tcp://ksocle-maj-proxy:2375
+      KSOCLE_MAJ_DELAI_SANTE: "${KSOCLE_MAJ_DELAI_SANTE:-300}"
+    volumes:
+    - ksocle-maj-jeton:/run/ksocle-maj
+    networks:
+    - maj
+    - maj-docker
+    read_only: true
+    mem_limit: 64m
+    pids_limit: 32
+    cap_drop:
+    - ALL
+    security_opt:
+    - no-new-privileges:true
+  ksocle-maj-proxy:                 # proxy filtrant du socket (même image, python -m ksocle_maj proxy)
+    image: ghcr.io/komavil/ksocle-maj:0.1.1
+    profiles: [maj]
+    restart: unless-stopped
+    command: ["python", "-m", "ksocle_maj", "proxy"]
+    # groupe propriétaire du socket sur l'hôte : stat -c %g /var/run/docker.sock (KSOCLE_MAJ_GID_DOCKER dans .env)
+    user: "10001:${KSOCLE_MAJ_GID_DOCKER:-999}"
+    environment:
+      KSOCLE_MAJ_PROJET: kyslog
+      KSOCLE_MAJ_DEPOT: ghcr.io/komavil/kyslog
+      KSOCLE_MAJ_SERVICES: kyslog
+      KSOCLE_MAJ_PROXY_CLIENT: ksocle-maj
+    volumes:
+    - ${KSOCLE_MAJ_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    networks:
+    - maj-docker
+    read_only: true
+    mem_limit: 64m
+    pids_limit: 32
+    cap_drop:
+    - ALL
+    security_opt:
+    - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-m", "ksocle_maj", "sante-proxy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+networks:
+  maj:                              # appli <-> ksocle-maj, sans sortie
+    internal: true
+  maj-docker:                       # ksocle-maj <-> proxy de socket, sans sortie
+    internal: true
+volumes:
+  ksocle-maj-jeton:                 # jeton tiré par ksocle-maj à chaque démarrage, lu par l'appli (lecture seule)
+# secrets:
+#   kyslog_admin_password:
+#     file: ./kyslog_admin_password      # 12 caractères minimum, chmod 600 ; lu une seule fois au premier démarrage
+#   kyslog_cle_passerelle:
+#     file: ./kyslog_cle_passerelle      # chmod 600, une seule ligne

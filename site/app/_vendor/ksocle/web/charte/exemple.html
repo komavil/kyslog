@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="fr" data-appli="exemple">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ksocle — charte</title>
+<script src="../socle/prefs.js"></script>
+<link rel="stylesheet" href="charte.css">
+<link rel="stylesheet" href="../socle/aide.css">
+<script src="../socle/aide.js"></script>
+</head>
+<body>
+<!-- Disposition commune : barre du haut, colonne de gauche, contenu. Paramètres, Ports et À propos toujours
+     dans la section Administration, À propos en dernier. Textes à fournir par i18n (FR/EN) dans une vraie appli. -->
+<header class="topbar" id="topbar">
+  <a class="brand" href="#" data-ks-aide="exemple"><span class="logo">APP</span><span class="product">exemple</span></a>
+  <span class="host-chip">hôte <b>exemple-01</b> · 1.0.0</span>
+  <span class="topbar-spacer"></span>
+  <div class="tb-user-zone"><button class="tb-user" type="button" aria-expanded="false"><span class="avatar">A</span>
+    <span class="tb-ident">admin <span class="tb-role">Administrateur</span></span></button></div>
+</header>
+<div class="shell" id="shell">
+  <nav class="sidenav">
+    <div class="nav-group"><div class="nav-group-title">Exploitation</div>
+      <a class="nav-item active" href="#">Tableau de bord</a><a class="nav-item" href="#">Objets</a></div>
+    <div class="nav-group"><div class="nav-group-title">Administration</div>
+      <a class="nav-item" href="#">Accès &amp; sécurité</a><a class="nav-item" href="#">Paramètres</a>
+      <a class="nav-item" href="#">Sauvegarde de l'application</a><a class="nav-item" href="#">Ports</a>
+      <a class="nav-item" href="#">À propos</a></div>
+  </nav>
+  <main class="main"><div class="page">
+    <div class="ph"><div class="ph-txt"><h1>Tableau de bord</h1><div class="sub">Composants de la charte</div></div>
+      <div class="ph-actions"><button class="btn">Secondaire</button><button class="btn btn-primary">Principal</button>
+      <button class="btn btn-danger">Supprimer</button></div></div>
+    <div class="kpi-row"><div class="kpi"><div class="top">Objets</div><div class="big">42</div><div class="sub">actifs</div></div>
+      <div class="kpi"><div class="top">Alertes</div><div class="big alerte">1</div><div class="sub">à traiter</div></div></div>
+    <div class="grille grille-2">
+      <section class="card"><div class="card-head"><div class="card-title">Tableau</div></div>
+        <div class="card-body flush"><div class="tbl-wrap"><table class="tbl"><thead><tr><th class="tri">Nom <span class="sens">▲</span></th><th>État</th></tr></thead>
+        <tbody><tr><td>objet-01</td><td><span class="pill pill-ok">ok</span></td></tr>
+        <tr><td>objet-02</td><td><span class="pill pill-warn">attention</span></td></tr>
+        <tr><td>objet-03</td><td><span class="pill pill-danger">erreur</span></td></tr></tbody></table></div></div></section>
+      <section class="card"><div class="card-head"><div class="card-title">Formulaire</div></div>
+        <div class="card-body"><div class="form-pile">
+          <div class="champ"><label for="n">Nom</label><input class="input" id="n" value="objet-04"><div class="aide">Minuscules, chiffres et tirets.</div></div>
+          <div class="champ"><label for="t">Type</label><select class="input" id="t"><option>SMB</option><option>NFS</option></select></div>
+          <div class="note">Information.</div><div class="note note-warn"><b>Avertissement important.</b></div>
+          <div class="note note-danger">Action destructive : rappeler l'objet visé.</div>
+          <div class="btn-ligne"><button class="btn">Annuler</button><button class="btn btn-primary">Enregistrer</button></div>
+        </div></div></section>
+    </div>
+  </div></main>
+</div>
+</body>
+</html>
