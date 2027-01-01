@@ -18,6 +18,8 @@ def acces(env, monkeypatch):  # noqa: F811
     m, s, t = env
     a, faits = s._acces(), []
     monkeypatch.setattr(s, 'RUN', str(t / 'run-socle'))
+    (t / 'cgroup').mkdir()      # aucune session : jamais celles de la machine qui lance l'essai (illisibles dans un conteneur)
+    monkeypatch.setattr(s, 'CGROUPES', str(t / 'cgroup'))
     os.makedirs(s.RUN, exist_ok=True)
     garde = {}
     monkeypatch.setattr(s, 'sceller', lambda n, b: garde.__setitem__(n, b) or True)

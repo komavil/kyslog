@@ -387,7 +387,7 @@ def test_aucune_copie_du_moteur():
 
 def test_controle_voit_une_copie(tmp_path):
     from ksocle.appliance import controle
-    ignore = shutil.ignore_patterns('_vendor', 'node_modules', '.git', 'dist', '__pycache__', 'socle-immuable', 'docs')
+    ignore = shutil.ignore_patterns('_vendor', 'node_modules', '.git', 'dist', '__pycache__', 'socle-immuable', 'docs', 'target', '.local')
     d = tmp_path / 'depot'
     shutil.copytree(RACINE, d, ignore=ignore)
     pq = next((d / 'appliance').glob('*_socle'))
