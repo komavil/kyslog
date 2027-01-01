@@ -217,3 +217,12 @@ def test_identite_redemandee_pour_la_sauvegarde_et_la_configuration(client):
         assert r.status_code == 401 and r.json()["key"] == "auth.reauth", (chemin, r.text)
         r = c.request(methode, chemin, json=corps | {"reauth_password": mdp})
         assert r.status_code != 401, (chemin, r.text)
+
+
+def test_page_ports_de_l_appliance():
+    """Chaque affichage de la page Ports dit s'il est sur une appliance (schéma et phrase de l'appliance d'abord)."""
+    import re
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[2] / "site/app/static/ports.js").read_text(encoding="utf-8")
+    appels = re.findall(r"PortsView\.render\(.*", js)
+    assert appels and all("{ appliance: surAppliance() }" in x for x in appels), appels

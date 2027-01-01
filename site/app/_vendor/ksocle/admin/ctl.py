@@ -21,9 +21,19 @@ from .messages import texte
 
 SANS_ENROLEMENT = 3              # enroll-code : un administrateur existe déjà (pas une panne)
 SANS_DESTINATION = 69            # config-destination : aucune destination distante réglée
+REPONSE = "ksocle-reponse "     # dernière ligne de la sortie d'erreur, lue par ksocle.appliance.moteur.reponse
 REGLAGES_ILLISIBLES = 65         # config-destination : réglages de l'appli illisibles (pas une destination injoignable)
 TRANSFERTS = {"envoyer": 1, "lister": 0, "recuperer": 2, "supprimer": 1}
 TAILLE_CONFIG = 32 << 20         # une configuration exportée ; très au-delà : refusée
+
+
+def attendu(code: int) -> int:
+    """Code d'une réponse normale (pas une panne). Demandé par le moteur root (KSOCLE_REPONSE=1) : écrit sur la sortie d'erreur et 0
+    rendu, sinon systemd noterait l'unité éphémère en échec au journal. Ailleurs (console, Docker) : le code lui-même."""
+    if os.environ.get("KSOCLE_REPONSE") != "1":
+        return code
+    print(f"{REPONSE}{code}", file=sys.stderr)
+    return 0
 
 
 def secours(nom: str, module: str, base: str = "socle.sqlite", donnees: str = "", argv: list[str] | None = None,
@@ -45,14 +55,14 @@ def secours(nom: str, module: str, base: str = "socle.sqlite", donnees: str = ""
         try:
             (dossier / base).stat()                  # is_file() : « absent » ou une exception selon la version de Python
         except (FileNotFoundError, NotADirectoryError):
-            return SANS_DESTINATION
+            return attendu(SANS_DESTINATION)
         except OSError as e:
             return reglages_illisibles(e)
     if argv[:1] in (["enroll-code"], ["reset-admin"], ["acces-lire"], ["coupure-suite"]) and not (dossier / base).is_file():
         # jamais créée ici : c'est au service de le faire, avec ses propres réglages
         print(f"{nom} n'a pas encore démarré : aucune base dans {dossier} / {nom} has not started yet: no database in {dossier}",
               file=sys.stderr)
-        return 1
+        return attendu(1)
     appli = Appli.depuis_env(nom, version or (v[1] if v else "?"), base=dossier / base)
     appli.confirmer_acces = True
     return main(appli, argv, ouvrir)
@@ -97,7 +107,7 @@ def main(appli, argv: list[str] | None = None, ouvrir=None) -> int:
     if cmd == "enroll-code":
         if not acces.besoin_enrolement():
             print(f"{texte('enrol.deja_fait', 'fr')} / {texte('enrol.deja_fait', 'en')}", file=sys.stderr)
-            return SANS_ENROLEMENT
+            return attendu(SANS_ENROLEMENT)
         code = acces.code_enrolement(nouveau="--new" in a)
         print(f"Code de premier accès / First access code : {code}")
         return 0
@@ -177,7 +187,7 @@ def config_destination(appli, a: list[str], ouvrir=None) -> int:
             return reglages_illisibles(e)
         if o is None:
             print("aucune destination distante réglée", file=sys.stderr)
-            return SANS_DESTINATION
+            return attendu(SANS_DESTINATION)
         with tempfile.TemporaryDirectory(prefix="config-") as t:
             f = Path(t) / "configuration"
             if a[0] == "envoyer":

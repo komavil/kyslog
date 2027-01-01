@@ -7,8 +7,8 @@ Deux profils (aucune dépendance) : l'appli construit les adresses une fois au d
 
     from ksocle.aide import liens_aide, liens_aide_langues
     liens_aide("monappli", "fr")
-    # {'site': 'https://github.com/komavil/monappli', 'prerequis': '…/monappli/blob/main/README.fr.md#installation',
-    #  'documentation': '…/monappli/blob/main/README.fr.md', 'kb': '…/monappli/issues'}
+    # {'site': 'https://komavil.eu/fr/monappli/', 'prerequis': '…/fr/monappli/prerequis/',
+    #  'documentation': '…/fr/manuels/monappli/', 'kb': '…/fr/monappli/kb/'}
     liens_aide_langues("monappli", base="https://docs.exemple.org",
                        surcharges={"kb": None,                                   # entrée masquée
                                    "site": "https://www.exemple.org/{langue}/{appli}/",   # gabarit
@@ -25,15 +25,8 @@ import urllib.parse
 
 ENTREES = ("site", "prerequis", "documentation", "kb")
 LANGUES = ("fr", "en")
-BASE_DEFAUT = "https://github.com/komavil"
-# sans base réglée : dépôt public de l'appli
-CHEMINS_DEPOT = {
-    "site": {"fr": "/{appli}", "en": "/{appli}"},
-    "prerequis": {"fr": "/{appli}/blob/main/README.fr.md#installation", "en": "/{appli}/blob/main/README.md#installation"},
-    "documentation": {"fr": "/{appli}/blob/main/README.fr.md", "en": "/{appli}/blob/main/README.md"},
-    "kb": {"fr": "/{appli}/issues", "en": "/{appli}/issues"},
-}
-# avec une base (site produit, documentation interne) : une page par langue et par appli
+BASE_DEFAUT = "https://komavil.eu"
+# une page par langue et par appli
 CHEMINS = {
     "site": {"fr": "/fr/{appli}/", "en": "/en/{appli}/"},
     "prerequis": {"fr": "/fr/{appli}/prerequis/", "en": "/en/{appli}/requirements/"},
@@ -120,7 +113,6 @@ def liens_aide(appli: str, langue: str = "en", base: str | None = None, surcharg
     valider_appli(appli)
     lg = langue_de(langue)
     b = _base(base)
-    chemins = CHEMINS_DEPOT if b == BASE_DEFAUT else CHEMINS
     s = surcharges or {}
     if not isinstance(s, dict):
         raise ErreurAide("aide.surcharges", "surcharges du menu d'aide : dictionnaire attendu")
@@ -137,7 +129,7 @@ def liens_aide(appli: str, langue: str = "en", base: str | None = None, surcharg
                 raise ErreurAide("aide.langue", f"entrée {e} du menu d'aide : langue inconnue {', '.join(map(str, autres))}")
             v = v.get(lg, ...)
         if v is ...:
-            liens[e] = valider_url(b + chemins[e][lg].format(appli=appli), e)
+            liens[e] = valider_url(b + CHEMINS[e][lg].format(appli=appli), e)
         elif v is None or v is False or v == "":
             continue
         else:

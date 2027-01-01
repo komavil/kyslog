@@ -14,7 +14,8 @@ TCP = trait plein bleu, UDP = tireté orange, autre (série, Bluetooth, ICMP, lo
 tirets = flux optionnel. Tableau : Source → Destination | Port | Protocole (+ badge « optionnel », note courte si
 indispensable) et bouton Copier. Pas de commandes de pare-feu, pas de colonnes Description/Chiffrement/Notes.
 
-Champs de DONNEES lus : id, name, intro (court, facultatif), icon_app (tracé SVG 24×24 de l'icône de l'appli,
+Champs de DONNEES lus : id, name, intro (court, facultatif), intro_appliance (remplace intro dans la page
+Ports d'une appliance, facultatif), icon_app (tracé SVG 24×24 de l'icône de l'appli,
 facultatif), flows[] (id, src, dst, port, proto, required, note facultative), notes[] (courtes, facultatives),
 deployments[] (id, title, desc facultative, nodes[] (id, col, row, rows, label, sub ≤ 2 lignes, icon), links[]
 (from, to, port, proto 'tcp'|'udp'|'tcp+udp'|'autre', autre, flow)). Les autres champs (dir, service, enc,
@@ -472,6 +473,8 @@ def module_ui(d: dict, css_externe: bool = False) -> dict:
             'lignes': lignes(d, lang), 'copie': texte_copie(d, lang),
             'notes': [T(n, lang) for n in d.get('notes', [])],
         }
+        if d.get('intro_appliance'):
+            out[lang]['intro_appliance'] = T(d['intro_appliance'], lang)
     return out
 
 

@@ -1,7 +1,8 @@
 /* ports-view.js — composant commun de la section « Ports » (v2, 2026-12-26), identique dans toutes les applis.
  * Copie identique du composant Ports commun (recopiée depuis sa référence, jamais modifiée sur place).
  *
- * Usage : PortsView.render(element, donnees, 'fr'|'en', 'auto'|'light'|'dark')
+ * Usage : PortsView.render(element, donnees, 'fr'|'en', 'auto'|'light'|'dark', { appliance: true })
+ *   appliance (facultatif) : ouvre le schéma d'id « appliance » et affiche intro_appliance, s'ils existent.
  *   donnees = sortie de ports_schema.module_ui() (ports-data.js / ports-data.json généré par tools/docs/schema-ports.py).
  * Rendu : onglets par mode de déploiement (si plusieurs), schéma SVG (le schéma porte les ports), légende courte,
  * tableau 3 colonnes Source → Destination | Port | Protocole avec badge « optionnel », bouton Copier.
@@ -34,8 +35,10 @@
     }
   }
 
-  function render(el, data, lang, theme) {
-    var L = data[lang] || data.fr, t = L.txt;
+  function render(el, data, lang, theme, options) {
+    var L = data[lang] || data.fr, t = L.txt, sur = !!(options && options.appliance), debut = 0;
+    if (sur) L.schemas.forEach(function (s, i) { if (s.id === 'appliance') debut = i; });
+    var intro = (sur && L.intro_appliance) || L.intro;
     // data.css absent = feuille de style séparée (ports.css, CSP style-src 'self') déjà chargée par l'appli.
     if (data.css && !document.getElementById(STYLE_ID)) {
       var st = document.createElement('style'); st.id = STYLE_ID; st.textContent = data.css;
@@ -45,11 +48,11 @@
     el.classList.remove('psv-auto', 'psv-light', 'psv-dark');
     el.classList.add('psv-' + (theme || 'auto'));
     var h = [];
-    if (L.intro) h.push('<p class="psv-intro">' + esc(L.intro) + '</p>');
+    if (intro) h.push('<p class="psv-intro">' + esc(intro) + '</p>');
     if (L.schemas.length > 1) {
       h.push('<div class="psv-tabs" role="tablist">');
       L.schemas.forEach(function (s, i) {
-        h.push('<button type="button" class="psv-tab" role="tab" data-i="' + i + '" aria-selected="' + (i === 0) +
+        h.push('<button type="button" class="psv-tab" role="tab" data-i="' + i + '" aria-selected="' + (i === debut) +
                '">' + esc(s.titre) + '</button>');
       });
       h.push('</div>');
@@ -86,7 +89,7 @@
     });
     var copy = el.querySelector('.psv-copy');
     copy.addEventListener('click', function () { copier(L.copie, copy, t.copie); });
-    montrer(0);
+    montrer(debut);
   }
 
   var api = { render: render, version: 2 };

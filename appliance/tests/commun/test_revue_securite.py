@@ -6,6 +6,7 @@ Lancer : python3 -m pytest appliance/tests -q (depuis la racine du dépôt)."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import os
 import re
 import shutil
@@ -379,6 +380,9 @@ def sans_bus(env, monkeypatch):
     monkeypatch.setattr(m, 'SYSTEMD_RUN', ['systemd-run', '--user', '--property=PrivateUsers=yes', f'--property=BindPaths={m.DONNEES_APP}'])
     monkeypatch.setattr(m, '_run', lambda cmd, timeout=60, entree=None, brut=False: subprocess.run(cmd, capture_output=True, text=not brut, timeout=timeout, input=entree))
     monkeypatch.setattr(m, 'SYSTEMCTL', ['systemctl', '--user'])
+    if exe := m.D.assouplir.get('ExecPaths'):              # programmes de l'image, peut-être absents d'ici : systemd refuserait l'unité
+        ici = ' '.join(x for x in exe[0].split() if x.startswith('-') or os.path.exists(x))
+        monkeypatch.setattr(m, 'D', dataclasses.replace(m.D, assouplir={**m.D.assouplir, 'ExecPaths': (ici, *exe[1:])}))
     monkeypatch.setattr(m, 'UID', 0)                       # pas d'autre compte à prendre ici
     try:
         if subprocess.run(['systemctl', '--user', 'show', '--property=Version'], capture_output=True, timeout=20).returncode:

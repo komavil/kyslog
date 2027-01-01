@@ -27,7 +27,7 @@ function ecranPorts(app, ctx) {
     <section class="card"><div class="card-body" id="ports-vue"></div></section>
   </div>`;
   portsVue = $('#ports-vue', app);
-  window.PortsView.render(portsVue, window.PORTS_DATA, LANGUE === 'fr' ? 'fr' : 'en', themePorts());
+  window.PortsView.render(portsVue, window.PORTS_DATA, LANGUE === 'fr' ? 'fr' : 'en', themePorts(), { appliance: surAppliance() });
   api('/api/v1/settings', { signal: ctx.signal }).then(reg => {
     if (!ctx.actif()) return;
     const ec = reg.ecoute || {};

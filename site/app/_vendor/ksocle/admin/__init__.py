@@ -44,7 +44,7 @@ from .. import demarrage
 from ..assistant import Assistant, Etape
 from . import reprise as _reprise
 from . import scelles
-from .acces import ROLES, Acces, Identite
+from .acces import ROLES, TOTP_A_FAIRE, Acces, Identite
 from .oidc import FOURNISSEURS
 from .alertes import Alertes
 from .audit import Audit
@@ -225,15 +225,24 @@ class Socle:
             *etapes,
             routes={"acces": "#/access", "oidc": "#/access?onglet=oidc", "sauvegarde": "#/appbackup",
                     "alertes": "#/alerts", "maj": "#/updates"},
-            verifier={"oidc": lambda: bool(self.acces.methodes()["oidc"]),
+            verifier={"acces": self._acces_regle, "oidc": lambda: bool(self.acces.methodes()["oidc"]),
                       "sauvegarde": lambda: bool(self.sauvegarde and self.sauvegarde.cfg()["planif"]["actif"]),
                       "alertes": lambda: bool(self.alertes.cfg().get("actif"))}), ReglageEtat(self.stock))
         self._sections_communes()
 
     def etapes_assistant(self, etapes: list[Etape]) -> Assistant:
         """Remplace les étapes de l'assistant de configuration (progression gardée pour les étapes de même id)."""
+        for e in etapes:
+            if e.id == "acces" and e.verifier is None:
+                e.verifier = self._acces_regle
         self.assistant = Assistant(etapes, self.assistant.stockage)
         return self.assistant
+
+    def _acces_regle(self) -> bool:
+        """Un administrateur local, et aucun dont la double authentification reste à enregistrer ou à choisir : compte venu de l'OVF ou
+        d'une restauration compris, qui ne passe pas par l'assistant de premier démarrage."""
+        etats = [r["totp_etat"] for r in self.stock.lire("SELECT totp_etat FROM socle_comptes WHERE role='admin' AND hash!='desactive'")]
+        return bool(etats) and not set(etats) & set(TOTP_A_FAIRE)
 
     def premier_demarrage_fini(self, acces_vu: bool = True) -> None:
         """Ce que l'assistant de premier démarrage a déjà demandé compte dans l'assistant de configuration : le compte, et

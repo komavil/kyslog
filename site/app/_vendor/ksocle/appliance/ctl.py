@@ -96,8 +96,8 @@ def destination(a: list[str]) -> int:
     if not os.path.isdir(m.DONNEES_APP):
         return SANS_DESTINATION
     try:
-        p = m.en_compte(['/usr/bin/python3', '-P', '-s', '-m', m.D.module_ctl, 'config-destination', *args],
-                        DELAI_TRANSFERT, entree, m.env_ctl(), reseau=True, brut=True)
+        p = m.reponse(['/usr/bin/python3', '-P', '-s', '-m', m.D.module_ctl, 'config-destination', *args],
+                      DELAI_TRANSFERT, entree, m.env_ctl(), reseau=True, brut=True)
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f'destination de sauvegarde : {type(e).__name__}', file=sys.stderr)
         return 1
@@ -166,8 +166,8 @@ def main(argv=None) -> int:
     if cmd == 'reset-admin':
         return console(['reset-admin'])
     if cmd == 'enroll-code':
-        p = m.en_compte(['/usr/bin/python3', '-P', '-s', '-m', m.D.module_ctl, 'enroll-code', *a[:1]], 60,
-                        env=m.env_ctl())
+        p = m.reponse(['/usr/bin/python3', '-P', '-s', '-m', m.D.module_ctl, 'enroll-code', *a[:1]], 60,
+                      env=m.env_ctl())
         print((p.stdout or '').strip() or (p.stderr or '').strip())
         if p.returncode == 0:
             if '--new' in a[:1]:

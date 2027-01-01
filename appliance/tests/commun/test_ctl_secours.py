@@ -204,3 +204,19 @@ def test_reglages_effaces_donnees_et_audit_gardes(tmp_path):
         c.close()
     assert (tmp_path / 'secrets' / 'coffre-essai').read_bytes() == b'cle'
     assert lancer(tmp_path, 'reglages-effacer', '../ailleurs.sqlite:x').returncode == 2
+
+
+def test_reponse_de_la_commande(monkeypatch):
+    """Code attendu lu sur la sortie d'erreur, jamais quand la commande a échoué ou rendu un contenu."""
+    m = module('moteur')
+    vus = []
+
+    def rend(rc, out, err):
+        monkeypatch.setattr(m, 'en_compte', lambda c, t, e, env, **k: vus.append(env) or subprocess.CompletedProcess(c, rc, out, err))
+        p = m.reponse(['x'], env={'A': '1'})
+        return p.returncode, p.stderr
+    assert rend(0, '', 'déjà fait\nksocle-reponse 3\n') == (3, 'déjà fait') and vus == [{'A': '1', 'KSOCLE_REPONSE': '1'}]
+    assert rend(0, b'', b'ksocle-reponse 69\n') == (69, b'')
+    assert rend(3, '', 'déjà fait') == (3, 'déjà fait')                                   # commande d'une appli sans cette réponse
+    assert rend(1, '', 'ksocle-reponse 3\n')[0] == 1 and rend(0, b'contenu', b'ksocle-reponse 69\n')[0] == 0
+    assert rend(0, '', 'ksocle-reponse 3\nautre\n')[0] == 0 and rend(0, '', '')[0] == 0

@@ -362,6 +362,22 @@ def en_compte(cmd: list[str], timeout: float = 60, entree=None, env: dict | None
                  f'--property=RuntimeMaxSec={int(timeout) + 5}', *options, '--', *e, *cmd], timeout, entree, brut)
 
 
+def reponse(cmd: list[str], timeout: float = 60, entree=None, env: dict | None = None, **k) -> subprocess.CompletedProcess:
+    """en_compte pour une commande dont un code autre que 0 est une réponse normale (administrateur déjà créé, aucune destination) :
+    la commande finit en 0 et l'écrit en dernière ligne de sa sortie d'erreur (ksocle.admin.ctl.attendu) ; rendu ici comme un code.
+    SuccessExitStatus ne convient pas : systemd-run --wait rend alors 0 et la réponse est perdue."""
+    p = en_compte(cmd, timeout, entree, {**(env or {}), 'KSOCLE_REPONSE': '1'}, **k)
+    if p.returncode or p.stdout or not p.stderr:
+        return p
+    octets = isinstance(p.stderr, bytes)
+    texte = p.stderr.decode('utf-8', 'replace') if octets else p.stderr
+    x = re.search(r'(?:\A|\n)ksocle-reponse ([0-9]{1,3})\n?\Z', texte)
+    if not x:
+        return p
+    reste = texte[:x.start()]
+    return subprocess.CompletedProcess(p.args, int(x[1]), p.stdout, reste.encode() if octets else reste)
+
+
 def ecrire_sur(chemin: str, contenu: str, mode: int = 0o644, gid: int | None = None) -> bool:
     """Écriture atomique par root (temporaire du même dossier puis renommage, jamais au travers d'un lien) ; False si
     le contenu est déjà celui-là. Dossiers root seulement (/etc, /etc/<appli>, /run/<appli>-*)."""
@@ -634,7 +650,7 @@ def code_enrolement() -> str | None:
     if not os.path.isdir(DONNEES_APP):
         return None
     try:
-        p = en_compte(['/usr/bin/python3', '-P', '-s', '-m', D.module_ctl, 'enroll-code'], 60, env=env_ctl())
+        p = reponse(['/usr/bin/python3', '-P', '-s', '-m', D.module_ctl, 'enroll-code'], 60, env=env_ctl())
     except (OSError, subprocess.TimeoutExpired):
         return None
     if p.returncode == SANS_ENROLEMENT:

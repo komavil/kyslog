@@ -181,4 +181,13 @@ def installer(ns: dict, DONNEES: dict, RACINE: Path) -> None:
             assert sel in css, sel
         assert '<' not in css
 
+    def test_phrase_propre_a_l_appliance():
+        """Schéma de l'appliance pas en premier : la phrase d'ouverture est celle d'un conteneur, l'appliance a la sienne (FR et EN)."""
+        ids = [x['id'] for x in DONNEES['deployments']]
+        if 'appliance' not in ids[1:]:
+            return
+        for lang in ps.LANGS:
+            m = ps.module_ui(DONNEES)[lang]
+            assert m.get('intro_appliance') and m['intro_appliance'] != m['intro'] and '8080' not in m['intro_appliance'], lang
+
     ns.update({k: v for k, v in locals().items() if k.startswith('test_')})

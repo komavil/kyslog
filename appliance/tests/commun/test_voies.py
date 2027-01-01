@@ -50,7 +50,10 @@ def voie(env, monkeypatch):  # noqa: F811
     t = [1000.0]
     monkeypatch.setattr(v, '_horloge', lambda: t[0])
     v.tour = lambda: None
-    monkeypatch.setattr(v.time, 'sleep', lambda s: (t.__setitem__(0, t[0] + s), v.tour()))
+    # horloge de ces deux modules seulement : subprocess dort aussi, en attendant une commande, et avançait l'horloge de l'essai
+    horloge = types.SimpleNamespace(**{**vars(time), 'sleep': lambda s: (t.__setitem__(0, t[0] + s), v.tour())})
+    monkeypatch.setattr(v, 'time', horloge)
+    monkeypatch.setattr(m, 'time', horloge)
     v.horloge = t
     return v, m, d
 
@@ -990,7 +993,7 @@ def test_bascule_refusee_pendant_un_travail(banc, voie):
 
     def commencer():
         (d / f'{nom}-1').touch()
-        os.utime(d / f'{nom}-1', (time.time(),) * 2)        # l'horloge du banc est simulée
+        os.utime(d / f'{nom}-1', (v.time.time(),) * 2)      # l'horloge du banc est simulée
     commencer()
     with pytest.raises(banc.s.SocleErreur, match=re.escape(texte)):
         banc.lancer()

@@ -24,6 +24,12 @@ DONNEES = {
         'en': 'kyslog receives syslog over UDP and TCP on 514 and serves its UI over HTTP on 8080 (put a TLS reverse '
               'proxy in front). All its outbound connections are optional. No syslog over TLS (6514).',
     },
+    'intro_appliance': {
+        'fr': "L'appliance sert son interface en HTTPS sur 443 et reçoit le syslog en UDP et en TCP sur 514. Toutes ses "
+              'connexions sortantes sont optionnelles, sauf le DNS. Pas de syslog sur TLS (6514).',
+        'en': 'The appliance serves its UI over HTTPS on 443 and receives syslog over UDP and TCP on 514. All its outbound '
+              'connections are optional, except DNS. No syslog over TLS (6514).',
+    },
     'flows': [
         {'id': 'acces-ssh', 'src': {'fr': "Poste de l'administrateur", 'en': "Administrator's computer"}, 'dst': {'fr': 'kyslog', 'en': 'kyslog'},
          'port': '22', 'proto': 'TCP', 'required': False,

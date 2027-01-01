@@ -272,8 +272,11 @@ def destination(env, monkeypatch):  # noqa: F811
     appels = []
 
     def en_compte(cmd, timeout=60, entree=None, env=None, reseau=False, brut=False):
-        appels.append((cmd, reseau, brut))
-        return subprocess.run([sys.executable, *cmd[cmd.index('-m'):]], env=e, cwd=t, input=entree, capture_output=True, timeout=60)
+        appels.append([cmd, reseau, brut])
+        demande = {k: v for k, v in (env or {}).items() if k == 'KSOCLE_REPONSE'}
+        p = subprocess.run([sys.executable, *cmd[cmd.index('-m'):]], env=e | demande, cwd=t, input=entree, capture_output=True, timeout=60)
+        appels[-1].append(p.returncode)
+        return p
     monkeypatch.setattr(m, 'en_compte', en_compte)
     return module('ctl'), d, e, appels, t
 
@@ -286,6 +289,7 @@ def test_destination_non_reglee(destination, capsys):
     assert p.returncode == 0, p.stderr[-2000:]
     assert ctl.destination(['lister']) == 69                                 # destination locale : la copie resterait ici
     assert appels[-1][1] and appels[-1][2]
+    assert [a[3] for a in appels] == [0] * len(appels)                       # réponses normales : aucune unité en échec au journal
 
 
 def test_destination_reglages_abimes(destination, capsys):

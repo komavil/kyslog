@@ -25,14 +25,8 @@
 'use strict';
 (function (racine) {
   const ENTREES = ['site', 'prerequis', 'documentation', 'kb'];
-  const BASE_DEFAUT = 'https://github.com/komavil';
-  /* sans base réglée : dépôt public de l'appli ; avec une base : une page par langue et par appli (CHEMINS) */
-  const CHEMINS_DEPOT = {
-    site: { fr: '/{appli}', en: '/{appli}' },
-    prerequis: { fr: '/{appli}/blob/main/README.fr.md#installation', en: '/{appli}/blob/main/README.md#installation' },
-    documentation: { fr: '/{appli}/blob/main/README.fr.md', en: '/{appli}/blob/main/README.md' },
-    kb: { fr: '/{appli}/issues', en: '/{appli}/issues' },
-  };
+  const BASE_DEFAUT = 'https://komavil.eu';
+  /* une page par langue et par appli */
   const CHEMINS = {
     site: { fr: '/fr/{appli}/', en: '/en/{appli}/' },
     prerequis: { fr: '/fr/{appli}/prerequis/', en: '/en/{appli}/requirements/' },
@@ -108,9 +102,8 @@
     const a = nomSur(appli), lg = langueDe({ langue });
     if (!a) return {};
     const b = (urlSure(base || '') || BASE_DEFAUT).replace(/\/+$/, '');
-    const chemins = b === BASE_DEFAUT ? CHEMINS_DEPOT : CHEMINS;
     const r = {};
-    ENTREES.forEach(e => { r[e] = b + chemins[e][lg].replace('{appli}', a); });
+    ENTREES.forEach(e => { r[e] = b + CHEMINS[e][lg].replace('{appli}', a); });
     return r;
   }
   /* liens d'une langue : forme du serveur { fr: {…}, en: {…} } ou forme plate ; défauts complétés sauf defauts: false.
@@ -317,7 +310,7 @@
     });
   }
 
-  const KAide = { ENTREES, BASE_DEFAUT, CHEMINS_DEPOT, CHEMINS, TXT, ICONES, DELAI_OUVERTURE, DELAI_FERMETURE, texte, langueDe, urlSure, resoudre, liensDefaut, normaliser, htmlEntrees, monter, instance, auto };
+  const KAide = { ENTREES, BASE_DEFAUT, CHEMINS, TXT, ICONES, DELAI_OUVERTURE, DELAI_FERMETURE, texte, langueDe, urlSure, resoudre, liensDefaut, normaliser, htmlEntrees, monter, instance, auto };
   racine.KAide = KAide;
   if (typeof module !== 'undefined' && module.exports) module.exports = KAide;
   if (typeof document !== 'undefined' && document.addEventListener) {

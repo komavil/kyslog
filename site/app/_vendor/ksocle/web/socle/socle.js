@@ -3062,7 +3062,7 @@ function formDestination(z, d, mdpDefini, prefixe = 'svd') {
     <input class="input${/^(serveur|chemin|export|empreinte)$/.test(id) ? ' mono' : ''}" id="${prefixe}-${id}" data-d="${id}" value="${esc(val === 0 ? '' : val)}" ${extra}>${aide ? `<span class="aide">${esc(aide)}</span>` : ''}</div>`;
   z.innerHTML = `<div class="form-pile">
     <div class="champ"><label for="${prefixe}-type">${esc(t('sv.d_type'))}</label><select class="input" id="${prefixe}-type" data-d="type">
-      ${SV_TYPES.map(x => `<option value="${x}"${x === d.type ? ' selected' : ''}>${esc(t(`sv.t_${x}`))}</option>`).join('')}</select></div>
+      ${SV_TYPES.map(x => `<option value="${x}"${x === d.type ? ' selected' : ''}>${esc(t(x === 'local' && surAppliance() ? 'sv.t_local_appliance' : `sv.t_${x}`))}</option>`).join('')}</select></div>
     <div class="note" data-pour="local">${ICA.info}<span>${esc(t(surAppliance() ? 'sv.aide_local_appliance' : 'sv.aide_local'))}</span></div>
     <div class="note" data-pour="nfs">${ICA.info}<span>${esc(t('sv.aide_nfs'))}</span></div>
     <div class="note" data-pour="sftp">${ICA.info}<span>${esc(t('sv.aide_sftp'))}</span></div>
