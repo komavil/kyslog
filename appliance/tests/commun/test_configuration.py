@@ -4,6 +4,7 @@ première mise en service ; chaque changement fait par une personne enregistre l
 l'identique ; destination de sauvegarde, coupure et copie du moteur."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -34,6 +35,7 @@ def machine_neuve(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(m, 'certificat', lambda noms: False)
     monkeypatch.setattr(p.subprocess, 'run', lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 0, '', ''))
     monkeypatch.setattr(p.os, 'chown', lambda *a: None)
+    monkeypatch.setattr(p.os, 'lchown', lambda *a: None)
     monkeypatch.setattr(m, 'adresse_courante', lambda d, delai=0: '192.0.2.20')
 
     def demarrer(**props):
@@ -286,6 +288,22 @@ def test_destination_non_reglee(destination, capsys):
     assert appels[-1][1] and appels[-1][2]
 
 
+def test_destination_reglages_abimes(destination, capsys):
+    """Base abîmée : 65, que le socle distingue d'une destination injoignable (1)."""
+    ctl, d, e, _, t = destination
+    p = subprocess.run([sys.executable, '-c', f'import {D.paquet}.{D.entree}'], env=e, cwd=t, capture_output=True, text=True, timeout=100)
+    assert p.returncode == 0, p.stderr[-2000:]
+    bases = [f for f in d.rglob('*') if f.is_file() and f.read_bytes()[:15] == b'SQLite format 3']
+    for f in bases:
+        for s in ('-wal', '-shm'):
+            Path(f'{f}{s}').unlink(missing_ok=True)
+        f.write_bytes(b'pas une base' * 900)
+    (d / 'appbackup.json').write_text('{"destination": ')                    # appli qui garde ces réglages dans un fichier
+    capsys.readouterr()
+    # aucune base créée à l'import : l'appli n'a « pas encore démarré »
+    assert ctl.destination(['lister']) == (65 if bases else 69), capsys.readouterr().err
+
+
 def test_destination_noms_et_tailles(destination, monkeypatch, capsys):
     ctl, d, e, appels, t = destination
     m = module('moteur')
@@ -308,6 +326,8 @@ def test_destination_noms_et_tailles(destination, monkeypatch, capsys):
     assert ctl.destination(['recuperer', 'a.kconf', str(t / 'r2'), '3']) == 1 and not (t / 'r2').exists()
     rep[:] = [1, b'', 'connexion refusée\x1b[2J'.encode()]
     assert ctl.destination(['lister']) == 1 and '\x1b' not in capsys.readouterr().err
+    rep[0] = 65
+    assert ctl.destination(['lister']) == 65                                 # réglages illisibles : dit tel quel au socle
 
 
 # ============================================================================================== coupure, unités, copie du moteur
@@ -388,3 +408,55 @@ def test_noms_definis():
     for d in (CODE, APPLIANCE):
         r = subprocess.run([sys.executable, str(f), str(d)], capture_output=True, text=True)
         assert r.returncode == 0, r.stdout + r.stderr
+
+
+# ============================================================================================== erreurs montrées
+def test_erreur_montree_sans_trace_python(env, monkeypatch, capsys):
+    """L'écran ne dit que la dernière ligne ; la trace entière reste au journal."""
+    m, _, _ = env
+    trace = 'Traceback (most recent call last):\n  File "/usr/lib/x.py", line 3, in lire\n    ' + 'x' * 400 + '\nsqlite3.OperationalError: database is locked\n\n'
+    for p in (subprocess.CompletedProcess([], 1, '', trace), subprocess.CompletedProcess([], 1, b'', trace.encode())):
+        m.journaux.clear()
+        assert m.raison(p) == 'sqlite3.OperationalError: database is locked'
+        assert len(m.journaux) == 4 and 'line 3, in lire' in m.journaux[1] and 'x' * 400 in m.journaux[2]
+    m.journaux.clear()
+    assert m.raison(subprocess.CompletedProcess([], 1, 'dit ici\n', '')) == 'dit ici' and m.raison(subprocess.CompletedProcess([], 3, '', ' \n')) == 'code 3'
+    assert not m.journaux
+    monkeypatch.setattr(m, 'en_compte', lambda *a, **k: subprocess.CompletedProcess([], 1, '', trace))
+    os.makedirs(m.DONNEES_APP, exist_ok=True)
+    assert m.reinitialisation(['appliquer', 'reglages']) == 1
+    assert capsys.readouterr().err == 'réglages et comptes non effacés : sqlite3.OperationalError: database is locked\n'
+
+
+@pytest.mark.parametrize('d', [VENDOR / 'ksocle' / 'appliance', APPLIANCE / f'{NOM.replace("-", "_")}_socle'], ids=['ksocle', 'appli'])
+def test_aucune_sortie_coupee_montree(d):
+    assert d.is_dir()
+    for f in d.rglob('*.py'):
+        assert not re.search(r"std(err|out)[^\n]*\[-\d+:\]", f.read_text().replace('j.stdout[-8000:]', '')), f.name
+
+
+# ============================================================================================== réinitialisation pas finie
+def test_reinitialisation_incomplete_le_service_reste_ferme(machine_neuve, monkeypatch):
+    """Effacement en échec : les anciens comptes sont encore là. Ni environnement du service, ni compte affiché, ni configuration
+    signée ; l'accueil et une alerte le disent ; le démarrage suivant, une fois la marque partie, est normal."""
+    m, s, demarrer = machine_neuve
+    monkeypatch.setattr(m, 'D', dataclasses.replace(D, premier=lambda c, e: None, services=None))     # dossiers, base et /run de l'appli : pas ici
+    demarrer(admin_password='un-mot-de-passe-long')
+    assert os.path.exists(m.ENV_APP)
+    avant = module('cycle').signee().n
+    marque = os.path.join(s.CONF, 'reinit.json')
+    with open(marque, 'w') as f:
+        f.write('{"choix": "reglages"}')
+    demarrer()
+    assert not os.path.exists(m.ENV_APP) and module('cycle').signee().n == avant
+    assert m.alertes()[f'{NOM}-reinit']['niveau'] == 'danger' and m.alertes()[f'{NOM}-reinit']['message_en']
+    with open(m.ACCUEIL) as f:
+        a = json.load(f)
+    assert a['fr'][0] == ['Réinitialisation', 'INCOMPLÈTE, interface fermée'] and a['en'][0][0] == 'Reset'
+    assert 'admin' not in json.dumps(a).lower() and os.path.exists(marque)
+    os.unlink(marque)
+    os.unlink(m.REINIT_INACHEVEE)                        # /run, vidé par le redémarrage
+    demarrer()
+    assert os.path.exists(m.ENV_APP) and f'{NOM}-reinit' not in m.alertes()
+    with open(m.ACCUEIL) as f:
+        assert f'{NOM}-admin' in f.read()

@@ -219,6 +219,17 @@ def main() -> int:
         m.banniere()
         return 0
     m.alerte(f'{m.NOM}-donnees', 'ok', 'disque de données monté')
+    if m.reinit_en_attente():
+        # anciens comptes et mots de passe peut-être encore là : ni service, ni compte, ni configuration signée avant la fin
+        journal(f'réinitialisation incomplète : {m.NOM} non démarré, nouvel essai au prochain démarrage')
+        m.alerte(f'{m.NOM}-reinit', 'danger', f'réinitialisation incomplète : {m.NOM} n\'est pas démarré ; redémarrer la machine pour '
+                 'recommencer', f'reset incomplete: {m.NOM} is not started; restart the machine to try again')
+        m.ecrire_sur(m.REINIT_INACHEVEE, '', 0o600)
+        if os.path.lexists(m.ENV_APP):
+            os.unlink(m.ENV_APP)
+        m.banniere()
+        return 0
+    m.alerte(f'{m.NOM}-reinit', 'ok', 'aucune réinitialisation en attente')
     if sg.premiere:
         try:
             r = cycle.premiere(cible, 'première mise en service')

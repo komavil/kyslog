@@ -60,7 +60,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: |
+      - timeout-minutes: 20
+        run: |
           # versions de Debian 13, celles de l'appliance ; compte sans privilège, comme le service
           docker run --rm -v "$PWD:/w:ro" -w /w debian:trixie bash -euc '
             apt-get update -qq

@@ -21,6 +21,7 @@ from .messages import texte
 
 SANS_ENROLEMENT = 3              # enroll-code : un administrateur existe déjà (pas une panne)
 SANS_DESTINATION = 69            # config-destination : aucune destination distante réglée
+REGLAGES_ILLISIBLES = 65         # config-destination : réglages de l'appli illisibles (pas une destination injoignable)
 TRANSFERTS = {"envoyer": 1, "lister": 0, "recuperer": 2, "supprimer": 1}
 TAILLE_CONFIG = 32 << 20         # une configuration exportée ; très au-delà : refusée
 
@@ -40,8 +41,13 @@ def secours(nom: str, module: str, base: str = "socle.sqlite", donnees: str = ""
     dossier = Path(donnees or os.environ.get(f"{nom.upper()}_DONNEES") or "/data")
     os.environ[f"{nom.upper()}_DONNEES"] = str(dossier)
     v = None if version else re.search(r'^VERSION = "([^"]+)"', Path(module).read_text(encoding="utf-8"), re.M)
-    if argv[:1] == ["config-destination"] and not (dossier / base).is_file():
-        return SANS_DESTINATION
+    if argv[:1] == ["config-destination"]:
+        try:
+            (dossier / base).stat()                  # is_file() : « absent » ou une exception selon la version de Python
+        except (FileNotFoundError, NotADirectoryError):
+            return SANS_DESTINATION
+        except OSError as e:
+            return reglages_illisibles(e)
     if argv[:1] in (["enroll-code"], ["reset-admin"], ["acces-lire"], ["coupure-suite"]) and not (dossier / base).is_file():
         # jamais créée ici : c'est au service de le faire, avec ses propres réglages
         print(f"{nom} n'a pas encore démarré : aucune base dans {dossier} / {nom} has not started yet: no database in {dossier}",
@@ -134,13 +140,27 @@ def reglages_effacer(appli, tables: list[str]) -> int:
     return 0
 
 
+def reglages_illisibles(e: Exception) -> int:
+    """Code de config-destination quand les réglages ne se lisent pas. Base occupée, ou réseau : passager, 1 comme une destination
+    injoignable (REGLAGES_ILLISIBLES permet au socle d'effacer sans sauvegarde)."""
+    import sqlite3
+    occupee = isinstance(e, sqlite3.Error) and ((getattr(e, "sqlite_errorcode", None) or 0) & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    if occupee or isinstance(e, (ConnectionError, TimeoutError)):
+        print(f"destination de sauvegarde : {type(e).__name__} {e}"[:300], file=sys.stderr)
+        return 1
+    print(f"réglages de l'application illisibles : {type(e).__name__} {e}"[:300], file=sys.stderr)
+    return REGLAGES_ILLISIBLES
+
+
 def config_destination(appli, a: list[str], ouvrir=None) -> int:
     """Configurations signées de l'appliance sur la destination de la sauvegarde (crochet SOCLE_CONFIG_DESTINATION) : lancée
     sous le compte du service, qui détient les réglages et le mot de passe de la destination. Contenu par les entrées et
     sorties standard, déjà chiffré par la machine : `envoyer NOM` (entrée), `recuperer NOM TAILLE_MAX` (sortie), `lister`,
     `supprimer NOM`. Destination locale : la copie resterait sur la machine, SANS_DESTINATION.
-    `ouvrir()` : destination (envoyer, lister, recuperer, supprimer) d'une appli qui a sa propre sauvegarde, None si aucune
+    Réglages de l'appli illisibles : REGLAGES_ILLISIBLES ; toute autre panne : 1.
+    `ouvrir()`, qui ne se connecte pas : destination (envoyer, lister, recuperer, supprimer) d'une appli qui a sa propre sauvegarde, None si aucune
     n'est réglée."""
+    import sqlite3
     import tempfile
     from pathlib import Path
 
@@ -151,7 +171,10 @@ def config_destination(appli, a: list[str], ouvrir=None) -> int:
         print("config-destination envoyer NOM | lister | recuperer NOM TAILLE_MAX | supprimer NOM", file=sys.stderr)
         return 2
     try:
-        o = (ouvrir or (lambda: _destination_reglee(appli)))()
+        try:
+            o = (ouvrir or (lambda: _destination_reglee(appli)))()
+        except (OSError, sqlite3.Error, ValueError) as e:
+            return reglages_illisibles(e)
         if o is None:
             print("aucune destination distante réglée", file=sys.stderr)
             return SANS_DESTINATION

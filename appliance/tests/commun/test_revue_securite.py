@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from test_appliance import APPLIANCE, D, NOM, RACINE, VENDOR, env, json_seul, module, unite  # noqa: F401  (fixture env réutilisée)
+from test_appliance import APPLIANCE, D, NOM, RACINE, VENDOR, env, json_seul, module, texte_unite, unite  # noqa: F401  (fixture env réutilisée)
 
 CONF = {'machine': f'{NOM}-01a', 'utilisateur': 'adm', 'secret': 'un-mot-de-passe-long'}
 
@@ -241,6 +241,7 @@ def test_s1_06_compte_du_service_aussi_enferme_que_le_service(env, monkeypatch):
     m, _, _ = env
     vus = []
     monkeypatch.setattr(m, '_run', lambda cmd, *a, **k: vus.append(cmd) or subprocess.CompletedProcess(cmd, 0, '', ''))
+    monkeypatch.setattr(m, 'bus_present', lambda: True)
     m.en_compte(['/usr/bin/python3', '-c', 'pass'], 60, env={'A': 'b c'})
     cmd = vus[0]
     avant, apres = cmd[:cmd.index('--')], cmd[cmd.index('--') + 1:]
@@ -271,7 +272,8 @@ def test_s1_06_compte_du_service_aussi_enferme_que_le_service(env, monkeypatch):
 
 def analyse_systemd_run(cmd):
     """Ce que le vrai systemd-run reproche à cette ligne de commande ('' : rien). Il analyse tout avant de l'envoyer : un faux bus
-    suffit, rien n'est lancé. Obligatoire sur Debian 13 ; sauté ailleurs, avec un avertissement dans le flux GitHub."""
+    suffit, rien n'est lancé. « --user » : même analyse, mais systemd n'a pas à tourner (conteneur des flux GitHub : en mode système,
+    systemd-run s'arrête avant d'avoir rien lu). Obligatoire sur Debian 13 ; sauté ailleurs, avec un avertissement dans le flux GitHub."""
     exe = shutil.which('systemd-run')
     v = exe and re.search(r'systemd (\d+)', subprocess.run([exe, '--version'], capture_output=True, text=True, timeout=20).stdout)
     if not v or int(v.group(1)) < 257:
@@ -291,8 +293,8 @@ def analyse_systemd_run(cmd):
                 c.close()
         fil = threading.Thread(target=raccrocher)
         fil.start()
-        p = subprocess.run([exe, '--no-ask-password', *cmd[1:]], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL,
-                           env={'PATH': '/usr/bin', 'LC_ALL': 'C', 'DBUS_SYSTEM_BUS_ADDRESS': f'unix:path={d}/b'})
+        p = subprocess.run([exe, '--user', '--no-ask-password', *cmd[1:]], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL,
+                           env={'PATH': '/usr/bin', 'LC_ALL': 'C', 'DBUS_SESSION_BUS_ADDRESS': f'unix:path={d}/b'})
         fil.join()
     assert p.returncode, 'le faux bus a répondu'
     return '' if re.search('Transport endpoint is not connected|Connection reset by peer', p.stderr) else p.stderr.strip()
@@ -303,9 +305,117 @@ def test_systemd_run_accepte_la_ligne_de_en_compte(env, monkeypatch, reseau):
     m, _, _ = env
     vus = []
     monkeypatch.setattr(m, '_run', lambda cmd, *a, **k: vus.append(cmd) or subprocess.CompletedProcess(cmd, 0, '', ''))
+    monkeypatch.setattr(m, 'bus_present', lambda: True)
     m.en_compte(['/usr/bin/true'], 60, env={'A': 'b c'}, reseau=reseau)
     assert analyse_systemd_run(vus[0]) == ''
-    assert 'PrivateTmp' in analyse_systemd_run([x.replace('PrivateTmpEx', 'PrivateTmp') for x in vus[0]])      # l'analyse a bien lieu
+    # contre-essais, systemd en marche ou non : l'analyse a bien lieu
+    assert 'PrivateTmp' in analyse_systemd_run([x.replace('PrivateTmpEx', 'PrivateTmp') for x in vus[0]])
+    assert 'ProprieteInventee' in analyse_systemd_run(['systemd-run', '--property=ProprieteInventee=oui', *vus[0][1:]])
+    assert 'option-inventee' in analyse_systemd_run(['systemd-run', '--option-inventee', *vus[0][1:]])
+
+
+# ---------------------------------------------------------------- sans D-Bus (réinitialisation : avant son démarrage ; arrêt : après)
+def test_bus_present_seulement_s_il_repond(env, monkeypatch, tmp_path):
+    m, _, _ = env
+    with tempfile.TemporaryDirectory(dir='/tmp') as d:
+        monkeypatch.setattr(m, 'BUS', f'{d}/b')
+        assert not m.bus_present()
+        for reponse in (b'OK 0123\r\n', b''):
+            with socket.socket(socket.AF_UNIX) as bus:
+                bus.bind(f'{d}/b')
+                bus.listen()
+
+                def servir(r=reponse, b=bus):
+                    c = b.accept()[0]
+                    assert c.recv(200).startswith(b'\0AUTH EXTERNAL ')
+                    c.sendall(r)
+                    c.close()
+                fil = threading.Thread(target=servir)
+                fil.start()
+                assert m.bus_present() is bool(reponse)
+                fil.join()
+            assert not m.bus_present()                      # socket restée, plus personne derrière
+            os.unlink(f'{d}/b')
+
+
+@pytest.mark.parametrize('reseau', [False, True])
+def test_sans_bus_meme_compte_meme_enfermement(env, monkeypatch, reseau):
+    m, _, _ = env
+    vus, secret = [], 'secret-de-l-entree'
+
+    def run(cmd, *a, **k):
+        vus.append(cmd)
+        if cmd[0] == 'systemd-run' and '--wait' not in cmd:
+            d = Path(next(x for x in cmd if 'StandardInput=' in x).split('file:')[1]).parent
+            assert d.parent == Path(m.RUN) and d.stat().st_mode & 0o777 == 0o700
+            assert {x.name: x.stat().st_mode & 0o777 for x in d.iterdir()} == dict.fromkeys(('entree', 'sortie', 'erreurs'), 0o600)
+            assert (d / 'entree').read_text() == secret
+        return subprocess.CompletedProcess(cmd, 0, '', '')
+    monkeypatch.setattr(m, '_run', run)
+    for present in (True, False):
+        monkeypatch.setattr(m, 'bus_present', lambda p=present: p)
+        m.en_compte(['/usr/bin/true'], 60, secret, env={'A': 'b c'}, reseau=reseau)
+    avec, sans = (c[:c.index('--')] for c in vus[:2])
+    propres = ('--property=RuntimeMaxSec', '--property=TimeoutStartSec', '--property=Standard', '--unit=')
+    def communs(c):
+        return sorted(x for x in c if x.startswith(('--uid', '--gid', '--property')) and not x.startswith(propres))
+    assert communs(avec) == communs(sans) and vus[0][vus[0].index('--'):] == vus[1][vus[1].index('--'):]
+    assert not {'--wait', '--pipe'} & set(sans) and '--property=TimeoutStartSec=65' in sans and secret not in ' '.join(vus[1])
+    assert [c[1] for c in vus[2:]] == ['show', 'stop', 'reset-failed']
+    assert not list(Path(m.RUN).glob('sans-bus-*'))
+    assert analyse_systemd_run(['systemd-run', '--wait', *(x for x in sans[1:] if x not in ('--remain-after-exit', '--service-type=oneshot')), 'true']) == ''
+
+
+@pytest.fixture
+def sans_bus(env, monkeypatch):
+    """Vrai systemd, celui du compte de l'essai, joint par sa propre socket : aucun D-Bus."""
+    m, _, _ = env
+    dossier = tempfile.TemporaryDirectory(dir='/tmp')      # jamais sous /home, que l'unité ne voit pas
+    monkeypatch.setattr(m, 'DONNEES_APP', dossier.name)
+    monkeypatch.setenv('DBUS_SESSION_BUS_ADDRESS', 'unix:path=/nulle/part')
+    monkeypatch.setenv('DBUS_SYSTEM_BUS_ADDRESS', 'unix:path=/nulle/part')
+    monkeypatch.setattr(m, 'BUS', '/nulle/part')
+    # PrivateUsers : sans lui un compte ordinaire ne peut pas s'enfermer ; BindPaths : le dossier de l'essai est sous /tmp, que l'unité a en propre
+    monkeypatch.setattr(m, 'SYSTEMD_RUN', ['systemd-run', '--user', '--property=PrivateUsers=yes', f'--property=BindPaths={m.DONNEES_APP}'])
+    monkeypatch.setattr(m, '_run', lambda cmd, timeout=60, entree=None, brut=False: subprocess.run(cmd, capture_output=True, text=not brut, timeout=timeout, input=entree))
+    monkeypatch.setattr(m, 'SYSTEMCTL', ['systemctl', '--user'])
+    monkeypatch.setattr(m, 'UID', 0)                       # pas d'autre compte à prendre ici
+    try:
+        if subprocess.run(['systemctl', '--user', 'show', '--property=Version'], capture_output=True, timeout=20).returncode:
+            pytest.skip('pas de systemd pour ce compte')
+    except OSError:
+        pytest.skip('systemd absent')
+    yield m
+    assert not list(Path(m.RUN).glob('sans-bus-*'))
+    reste = subprocess.run(['systemctl', '--user', 'list-units', '--all', '--no-legend', f'{NOM}-compte-*'], capture_output=True, text=True, timeout=20)
+    assert reste.stdout.strip() == ''
+    dossier.cleanup()
+
+
+PY = ['/usr/bin/python3', '-I', '-c']
+
+
+def test_vrai_systemd_run_sans_bus(sans_bus):
+    m = sans_bus
+    assert subprocess.run(['systemd-run', '--user', '--wait', '--pipe', 'true'], capture_output=True).returncode      # le défaut : l'ancienne ligne
+    p = m.en_compte([*PY, 'import sys; d = sys.stdin.read(); print(d.upper()); print("é", file=sys.stderr)'], 30, 'entrée', env={'A': 'b'})
+    assert (p.returncode, p.stdout, p.stderr) == (0, 'ENTRÉE\n', 'é\n')
+    p = m.en_compte([*PY, 'import os, sys; sys.stdout.buffer.write(bytes(range(256)) * 999); sys.exit(7)'], 30, brut=True)
+    assert p.returncode == 7 and p.stdout == bytes(range(256)) * 999
+    p = m.en_compte([*PY, f'open({m.DONNEES_APP + "/ecrit"!r}, "w").write("x")'], 30)
+    assert p.returncode == 0 and os.path.exists(m.DONNEES_APP + '/ecrit')
+    p = m.en_compte([*PY, 'open("/var/lib/ailleurs", "w")'], 30)
+    assert p.returncode and 'Read-only' in p.stderr                                                                     # toujours enfermé
+    # NoExecPaths : sans effet pour un systemd de compte ordinaire ; test_sans_bus_meme_compte_meme_enfermement vérifie la ligne
+
+
+def test_vrai_systemd_run_sans_bus_delai_depasse(sans_bus, monkeypatch):
+    with pytest.raises(subprocess.TimeoutExpired):
+        sans_bus.en_compte([*PY, 'import time; time.sleep(60)'], -3)                                             # 2 s accordées
+
+
+def test_unite_du_service_fermee_pendant_une_reinitialisation():
+    assert '\nConditionPathExists=!/run/socle/conf/reinit.json\n' in texte_unite(f'{NOM}.service')
 
 
 def test_systemd_run_accepte_les_autres_proprietes_du_moteur(env):

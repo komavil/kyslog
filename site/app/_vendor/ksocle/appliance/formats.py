@@ -243,7 +243,7 @@ def _reussi(quoi: str, *cmds: list[str]) -> list[str]:
             out.append(f'{quoi} : {type(e).__name__}')
             continue
         if p.returncode:
-            out.append(f'{quoi} : {(p.stderr or p.stdout or "").strip()[-200:] or f"code {p.returncode}"}')
+            out.append(f'{quoi} : {m.raison(p)}')
     return out
 
 

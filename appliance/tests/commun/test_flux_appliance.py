@@ -370,6 +370,7 @@ def appliance(chaine, monkeypatch, tmp_path):
         (r / 'run').mkdir(exist_ok=True)
         shutil.copy(chaine.court / f'publiques/{APP}-publication.gpg', r / f'lib/cles/{APP}.gpg')
         m.S = types.SimpleNamespace(
+            effacer_dossier=lambda d: shutil.rmtree(d, ignore_errors=True),
             SocleErreur=SocleErreur, RUN=str(r / 'run'), LIB=str(r / 'lib'), ESP=str(r / 'esp'), app_conf=dict, _cmp=lambda a, b: (m.num(a) > m.num(b)) - (m.num(a) < m.num(b)),
             run=lambda c, check=True, **k: subprocess.run(c, check=check, capture_output=True, text=True), _recopier=lambda f, o, *a: shutil.copyfileobj(f, o),
             lire=lambda p, d=None: Path(p).read_text() if os.path.isfile(p) else d, os_release=lambda: {'IMAGE_VERSION': SOCLE},
@@ -485,3 +486,9 @@ def test_livrables_d_essai_nommes_essai():
     # sans --cles-essai, les clés sont celles du dépôt
     assert f'CLE="$ICI/socle/{APP}-publication.gpg"' in s and 'CLE_SOCLE="$ICI/socle/socle-publication.gpg"' in s
     assert '[ -z "$ESSAI" ] || {' in s
+
+
+def test_etapes_d_essais_bornees():
+    """Un essai bloqué est arrêté en 20 minutes, pas à la fin du job."""
+    etapes = [e for j in Y['jobs'].values() for e in j.get('steps', ()) if 'pytest -q' in e.get('run', '')]
+    assert etapes and all(e.get('timeout-minutes', 999) <= 20 for e in etapes)

@@ -65,6 +65,7 @@ def reelle() -> int:
 
 
 SANS_DESTINATION = 69                    # aucune destination distante réglée (contrat du socle)
+REGLAGES_ILLISIBLES = 65                 # réglages de l'appli illisibles (contrat du socle)
 NOM_CONFIG = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.kconf')
 CONFIG_MAX = 32 << 20
 DELAI_TRANSFERT = 115                    # sous la borne du socle, qui tue ce processus à son propre délai
@@ -101,9 +102,8 @@ def destination(a: list[str]) -> int:
         print(f'destination de sauvegarde : {type(e).__name__}', file=sys.stderr)
         return 1
     if p.returncode:
-        dit = ''.join(c for c in p.stderr.decode('utf-8', 'replace').strip()[-300:] if c.isprintable())
-        print(dit or f'destination de sauvegarde : code {p.returncode}', file=sys.stderr)
-        return SANS_DESTINATION if p.returncode == SANS_DESTINATION else 1
+        print(f'destination de sauvegarde : {m.raison(p)}' if not p.stderr.strip() else m.raison(p), file=sys.stderr)
+        return p.returncode if p.returncode in (SANS_DESTINATION, REGLAGES_ILLISIBLES) else 1
     if a[0] == 'lister':
         # noms venus de la destination : seuls ceux d'une configuration sont rendus
         print(''.join(f'{x}\n' for x in p.stdout.decode('utf-8', 'replace').splitlines()

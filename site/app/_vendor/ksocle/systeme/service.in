@@ -10,6 +10,8 @@ Requires=@APPLI@-premier.service
 Requires=nftables.service
 After=nftables.service
 OnFailure=@APPLI@-echec.service
+# réinitialisation pas finie : jamais l'interface avec les anciens comptes
+ConditionPathExists=!/run/socle/conf/reinit.json
 
 [Service]
 Environment=@VARIABLE@_VEX=/usr/share/@APPLI@/vex.cdx.json:/usr/lib/socle-immuable/vex.cdx.json
