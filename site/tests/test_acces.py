@@ -44,7 +44,7 @@ def env(tmp_path_factory):
 @pytest.fixture(autouse=True)
 def compteur_echecs(env):
     """Chaque test repart sans échec compté (5 échecs / 5 min / adresse = 429, vérifié par test_trop_essais)."""
-    env[1].socle.acces._echecs.clear()
+    env[1].socle.acces._frein._essais.clear()
 
 
 def totp(secret, decalage=0):
@@ -144,13 +144,15 @@ def test_mon_compte_totp_facultatif(env):
     assert t.put("/api/v1/settings", json={"retention_jours": 5}, headers=XRW).status_code == 403
     assert t.get("/api/v1/access").status_code == 403
     # activation depuis Mon compte, puis désactivation par un code valide
-    b = t.post("/api/v1/me/totp/start", headers=XRW).json()
+    b = t.post("/api/v1/me/totp/start", json={"password": MDP}, headers=XRW).json()
     assert b["qr_svg"].startswith("<svg")
-    assert t.post("/api/v1/me/totp/enable", json={"code": totp(b["totp_secret"])}, headers=XRW).json()["key"] == "totp.active"
+    assert t.post("/api/v1/me/totp/enable", json={"code": totp(b["totp_secret"]), "password": MDP},
+                  headers=XRW).json()["key"] == "totp.active"
     assert t.get("/api/v1/me").json()["totp"] is True
-    r = t.post("/api/v1/me/totp/disable", json={"code": "000000"}, headers=XRW)
+    r = t.post("/api/v1/me/totp/disable", json={"code": "000000", "password": MDP}, headers=XRW)
     assert r.status_code == 401
-    assert t.post("/api/v1/me/totp/disable", json={"code": totp(b["totp_secret"], 30)}, headers=XRW).status_code == 200
+    assert t.post("/api/v1/me/totp/disable", json={"code": totp(b["totp_secret"], 30), "password": MDP},
+                  headers=XRW).status_code == 200
     # changement de mot de passe
     assert t.post("/api/v1/me/password", json={"current": "faux", "password": MDP + "2", "confirmation": MDP + "2"},
                   headers=XRW).json()["key"] == "compte.mdp_actuel"

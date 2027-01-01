@@ -13,7 +13,10 @@ use base64::Engine;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 
-thread_local!(static VAL: RefCell<Option<regles::Validateur>> = const { RefCell::new(None) });
+thread_local! {
+    static VAL: RefCell<Option<regles::Validateur>> = const { RefCell::new(None) };
+    static COUT: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+}
 
 fn alea<const N: usize>(d: &Value, k: &str) -> Result<[u8; N], String> {
     let v = B64.decode(d[k].as_str().unwrap_or("")).map_err(|_| "octets aléatoires absents".to_string())?;
@@ -62,6 +65,7 @@ fn faire(d: &Value) -> Result<Value, String> {
     if d["op"] == "schema" {
         let plus = serde_json::from_value(d["plus"].clone()).unwrap_or_default();
         let v = regles::Validateur::new(d["schema"].clone(), &texte("format"), plus)?;
+        COUT.set(crypto::cout(&d["schema"]));
         VAL.with(|c| *c.borrow_mut() = Some(v));
         return Ok(json!({}));
     }
@@ -79,13 +83,13 @@ fn faire(d: &Value) -> Result<Value, String> {
                 let doc = regles::yaml_vers_json(&texte("text"))?;
                 json!({"errors": v.erreurs(&doc), "doc": doc})
             }
-            "hacher" => json!({"hash": crypto::hash_mot_de_passe(&texte("password"), alea(d, "sel")?)?}),
+            "hacher" => json!({"hash": crypto::hash_mot_de_passe(&texte("password"), alea(d, "sel")?, COUT.get())?}),
             "chiffrer" => {
                 let e = v.erreurs_secrets(&d["secrets"]);
                 if !e.is_empty() {
                     return Err(e.join(" ; "));
                 }
-                json!({"secrets": crypto::chiffrer(&d["secrets"], &texte("passphrase"), &aad, alea(d, "sel")?, alea(d, "nonce")?)?})
+                json!({"secrets": crypto::chiffrer(&d["secrets"], &texte("passphrase"), &aad, alea(d, "sel")?, alea(d, "nonce")?, COUT.get())?})
             }
             "dechiffrer" => json!({"secrets": crypto::dechiffrer(&d["secrets"], &texte("passphrase"), &aad)?}),
             "iso" => {

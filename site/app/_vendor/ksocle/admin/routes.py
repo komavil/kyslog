@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 
 from ..assistant import ErreurAssistant
 from . import systeme
-from .acces import DUREE_MAX, NIVEAU, ROLES, Identite, code_erreur, liaison_valide, nouvelle_liaison, verifier_mdp
+from .acces import CONNU_DUREE, DUREE_MAX, NIVEAU, ROLES, Identite, code_erreur, liaison_valide, nouvelle_liaison, verifier_mdp
 from .alertes import DEFAUT as DEFAUT_ALERTES
 from .messages import Refus, langue_requete, texte
 
@@ -85,6 +85,11 @@ def installer(app, socle) -> None:
         rep.set_cookie(socle.appli.cookie, valeur, httponly=True, secure=https(request), samesite="strict",
                        max_age=DUREE_MAX, path="/")
 
+    cookie_connu = socle.appli.cookie + "_connu"
+
+    def connu_de(request: Request) -> str:
+        return request.cookies.get(cookie_connu, "")
+
     cookie_liaison = socle.appli.cookie + "_oidc"
 
     def liaison_de(request: Request) -> str:
@@ -106,6 +111,9 @@ def installer(app, socle) -> None:
     def session(request: Request, ident: Identite) -> JSONResponse:
         rep = JSONResponse({"ok": True, **acc.moi(ident), "role_libelle": LIBELLES_ROLE[ident.role][langue() == "en"]})
         poser_cookie(rep, request, acc.cookie_session(ident))
+        if ident.methode in ("local", "ad"):          # navigateur déjà connecté à ce compte : ses essais sont comptés à part
+            rep.set_cookie(cookie_connu, acc.connu_cookie(ident.utilisateur), httponly=True, secure=https(request),
+                           samesite="strict", max_age=CONNU_DUREE, path="/api/v1/auth")
         return rep
 
     def audit(request: Request, action: str, objet: str = "", detail=None, resultat: str = "ok"):
@@ -164,9 +172,13 @@ def installer(app, socle) -> None:
         rep.headers.setdefault("Referrer-Policy", "same-origin")
         rep.headers.setdefault("Content-Security-Policy",
                                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-                               "script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
+                               "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+                               "form-action 'self'; object-src 'none'")
+        if socle.appli.hsts and https(request):
+            rep.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return rep
 
+    from ..corps import LimiteCorps
     from ..coupure import MiddlewareCoupure
     from .scelles import Barriere
     # coupure automatique : avant toute identification, ENVELOPPE LA PLUS EXTERNE de la pile construite par Starlette
@@ -175,6 +187,7 @@ def installer(app, socle) -> None:
 
     def pile_avec_coupure():
         pile = construire() if socle.garde is None else Barriere(construire(), socle.garde)
+        pile = LimiteCorps(pile, socle.appli.corps_max, lambda: socle.envois)
         return MiddlewareCoupure(pile, coupure=socle.coupure.moteur, garder=socle.coupure.garder)
     app.build_middleware_stack = pile_avec_coupure
 
@@ -196,9 +209,12 @@ def installer(app, socle) -> None:
 
     # ------------------------------------------------------------------ connexion
     @route("GET", "/api/v1/auth/methods")
-    async def methodes(request: Request):
+    async def methodes(request: Request, erreur: str = ""):
         ident, _ = await th(acc.identifier, request.headers, request.cookies)
         plus = await th(socle.methodes_supplement) if socle.methodes_supplement else {}
+        motif = acc.lire_retour(erreur) if erreur else None
+        if motif:
+            plus = {**plus, "erreur_retour": texte(motif[0], langue(), **motif[1])}
         return {**plus, **await th(acc.methodes), "nom": nom, "hote": socle.appli.hote or request.url.hostname,
                 "version": socle.appli.version, "connecte": acc.moi(ident) if ident else None, "aide": socle.aide,
                 "appliance": socle.appli.appliance, "pages": list(socle.appli.pages_offertes)}
@@ -207,7 +223,8 @@ def installer(app, socle) -> None:
     async def login(request: Request):
         c = await _corps(request)
         r = await th(acc.connexion, str(c.get("username") or c.get("utilisateur") or ""),
-                     str(c.get("password") or c.get("mot_de_passe") or ""), str(c.get("totp") or ""), _ip(request))
+                     str(c.get("password") or c.get("mot_de_passe") or ""), str(c.get("totp") or ""), _ip(request),
+                     connu_de(request))
         if isinstance(r, dict):
             return r
         return session(request, r)
@@ -215,7 +232,8 @@ def installer(app, socle) -> None:
     @route("POST", "/api/v1/auth/totp")
     async def login_totp(request: Request):
         c = await _corps(request)
-        i = await th(acc.connexion_totp, str(c.get("ticket", "")), str(c.get("code", "")), _ip(request), c.get("sans") is True)
+        i = await th(acc.connexion_totp, str(c.get("ticket", "")), str(c.get("code", "")), _ip(request), c.get("sans") is True,
+                     connu_de(request))
         if i.repris:                                   # assistant quitté à cette étape : fini ici
             await th(socle.premier_demarrage_fini, False)
         return session(request, i)
@@ -291,12 +309,12 @@ def installer(app, socle) -> None:
             if fin:
                 return fin_reauth() if fin == "reauth" else fin_essai()
             return RedirectResponse("/?" + urllib.parse.urlencode(
-                {"erreur": texte("auth.oidc_erreur", langue(), e=code_erreur(error))}), status_code=302)
+                {"erreur": acc.noter_retour("auth.oidc_erreur", {"e": code_erreur(error)})}), status_code=302)
         base = acc.base_publique(acc.oidc_cfg(), request.headers, str(request.url))
         try:
             ident, suivant = await th(acc.oidc_retour, base, code, state, _ip(request), iss, lien)
         except Refus as e:      # retour navigateur : la page de connexion affiche le motif
-            return RedirectResponse("/?" + urllib.parse.urlencode({"erreur": texte(e.cle, langue(), **e.params)}),
+            return RedirectResponse("/?" + urllib.parse.urlencode({"erreur": acc.noter_retour(e.cle, e.params)}),
                                     status_code=302)
         if ident is None:
             return fin_reauth() if suivant == "reauth" else fin_essai()
@@ -310,35 +328,40 @@ def installer(app, socle) -> None:
         i = ident_de(request)
         return {**await th(acc.moi, i), "role_libelle": LIBELLES_ROLE[i.role][langue() == "en"]}
 
+    def rouvrir(request: Request, i: Identite, cle: str) -> JSONResponse:
+        """Mot de passe ou TOTP changé : les autres sessions du compte sont fermées, celle-ci continue."""
+        rep = JSONResponse({"ok": True, "detail": texte(cle, langue()), "key": cle})
+        poser_cookie(rep, request, acc.cookie_session(i))
+        return rep
+
     @route("POST", "/api/v1/me/password")
     async def me_mdp(request: Request):
         c = await _corps(request)
         i = ident_de(request)
         await th(acc.changer_mdp, i, c.get("current"), c.get("password"), c.get("confirmation"), _ip(request))
         audit(request, "account.password", i.utilisateur)
-        rep = JSONResponse({"ok": True, "detail": texte("compte.mdp_change", langue()), "key": "compte.mdp_change"})
-        poser_cookie(rep, request, acc.cookie_session(i))      # les autres sessions du compte sont fermées
-        return rep
+        return rouvrir(request, i, "compte.mdp_change")
 
     @route("POST", "/api/v1/me/totp/start")
     async def me_totp_debut(request: Request):
-        return await th(acc.totp_debut, ident_de(request))
+        c = await _corps(request)
+        return await th(acc.totp_debut, ident_de(request), c.get("password"), _ip(request))
 
     @route("POST", "/api/v1/me/totp/enable")
     async def me_totp_activer(request: Request):
         c = await _corps(request)
         i = ident_de(request)
-        await th(acc.totp_activer, i, str(c.get("code", "")), _ip(request))
+        await th(acc.totp_activer, i, str(c.get("code", "")), c.get("password"), _ip(request))
         audit(request, "account.totp_enable", i.utilisateur)
-        return {"ok": True, "detail": texte("totp.active", langue()), "key": "totp.active"}
+        return rouvrir(request, i, "totp.active")
 
     @route("POST", "/api/v1/me/totp/disable")
     async def me_totp_desactiver(request: Request):
         c = await _corps(request)
         i = ident_de(request)
-        await th(acc.totp_desactiver, i, str(c.get("code", "")), _ip(request))
+        await th(acc.totp_desactiver, i, str(c.get("code", "")), c.get("password"), _ip(request))
         audit(request, "account.totp_disable", i.utilisateur)
-        return {"ok": True, "detail": texte("totp.desactive", langue()), "key": "totp.desactive"}
+        return rouvrir(request, i, "totp.desactive")
 
     # ------------------------------------------------------------------ assistant de premier démarrage
     @route("GET", "/api/v1/setup/status")
@@ -512,8 +535,10 @@ def installer(app, socle) -> None:
         if [x["utilisateur"] for x in await th(acc.lister_locaux)] == [utilisateur] \
                 and not (m["oidc"] or m["ad"] or m["passerelle"]):
             raise Refus(409, "acces.dernier_moyen")
-        await th(acc.supprimer_local, utilisateur)
-        audit(request, "account.delete", utilisateur)
+        revoquer = isinstance(c, dict) and c.get("revoke_tokens") is True
+        siens = await th(acc.supprimer_local, utilisateur, revoquer)
+        audit(request, "account.delete", utilisateur,
+              {"jetons_revoques" if revoquer else "jetons_gardes": [j["nom"] for j in siens]} if siens else None)
         return await th(acc.config_publique) if request.url.path.startswith("/api/acces/") else await th(acc.lister_locaux)
 
     @route("GET", "/api/v1/access/tokens")

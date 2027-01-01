@@ -198,6 +198,8 @@ _MOTIFS_EN = [(re.compile(fr), en) for fr, en in (
     (r'réglages en service gardés', 'running settings kept'),
     (r'format de la version (.+)', r'format of version \1'),
     (r'modifiée depuis l\'interface', 'changed from the interface'),
+    (r'changé depuis l\'interface \(mot de passe de l\'appliance confirmé, nom transmis par l\'application : (.+)\)',
+     r'changed from the interface (appliance password confirmed, name given by the application: \1)'),
     (r'changé depuis l\'interface par (.+)', r'changed from the interface by \1'),
     (r'retour à la version (\d+)', r'return to version \1'),
     (r'choix au démarrage : version (\d+) \((.+)\) du (.+)', r'choice at boot: version \1 (\2) of \3'),
@@ -493,6 +495,11 @@ def _auteur(a) -> str:
     return re.sub(r'[^\w@.() \\-]', '_', str(a or '?'))[:120]
 
 
+def _transmis(a, prouve: bool = False) -> str:
+    """Pour le journal de root : le mot de passe de l'appliance est commun, il ne prouve pas quelle personne agit."""
+    return ('mot de passe de l\'appliance confirmé, ' if prouve else '') + f'nom transmis par l\'application : {_auteur(a)}'
+
+
 # ============================================================================================== secrets root
 def secret(nom: str, octets: int = 32) -> str:
     """Secret propre à l'appliance gardé par root dans /etc/<appli> (0600), créé au premier appel."""
@@ -754,12 +761,12 @@ def liaison_donnees() -> dict:
             'candidats': int(cand) if cand.isdigit() and len(cand) <= 3 else None}
 
 
-def lever_alerte(code: str, auteur: str = '?') -> dict:
+def lever_alerte(code: str, auteur: str = '?', prouve: bool = False) -> dict:
     with serialise('alertes'):
         d = alertes()
         if d.pop(code, None) is not None:
             ecrire_json(ALERTES, d)
-            journal(f'socle {code} acquittée par {_auteur(auteur)}')
+            journal(f'socle {code} acquittée ({_transmis(auteur, prouve)})')
     return {'alertes': d}
 
 
@@ -943,14 +950,15 @@ SCEAU_MDP = 'mot-de-passe-appliance'     # état scellé du socle (socle.sceller
 ECHECS_MAX = 10                       # sur 5 minutes, par compte : un administrateur ne bloque pas les autres
 ECHECS_TOUS_MAX = 60                  # sur 5 minutes, tous comptes (le service, compromis, pourrait changer de nom)
 _VERROU_ECHECS = threading.Lock()
-SCRYPT = {'n': 1 << 15, 'r': 8, 'p': 1, 'maxmem': 64 << 20}
+SCRYPT = {'n': 1 << 15, 'r': 8, 'maxmem': 64 << 20}
+SCRYPT_P = 3                          # OWASP, comme les comptes de l'interface ; p=1 relu (empreinte d'une page de setup d'avant)
 
 
-def _hacher(mdp: str, sel: bytes | None = None) -> str:
+def _hacher(mdp: str, sel: bytes | None = None, p: int = SCRYPT_P) -> str:
     sel = sel or secrets.token_bytes(16)
-    h = hashlib.scrypt(mdp.encode(), salt=sel, n=SCRYPT['n'], r=SCRYPT['r'], p=SCRYPT['p'], maxmem=SCRYPT['maxmem'],
+    h = hashlib.scrypt(mdp.encode(), salt=sel, n=SCRYPT['n'], r=SCRYPT['r'], p=p, maxmem=SCRYPT['maxmem'],
                        dklen=32)
-    return f'scrypt$15$8$1${base64.b64encode(sel).decode()}${base64.b64encode(h).decode()}'
+    return f'scrypt$15$8${p}${base64.b64encode(sel).decode()}${base64.b64encode(h).decode()}'
 
 
 def _confirmation() -> dict:
@@ -966,12 +974,12 @@ def _confirmation() -> dict:
 
 def _mdp_ok(mdp: str) -> bool:
     h = _confirmation().get('hash')
-    if not isinstance(h, str) or not h.startswith('scrypt$15$8$1$'):
+    if not isinstance(h, str) or not h.startswith(('scrypt$15$8$3$', 'scrypt$15$8$1$')):
         _hacher(mdp or 'x', b'\0' * 16)
         return False
     try:
-        _, _, _, _, sel, attendu = h.split('$')
-        calc = _hacher(mdp, base64.b64decode(sel)).split('$')[-1]
+        _, _, _, p, sel, attendu = h.split('$')
+        calc = _hacher(mdp, base64.b64decode(sel), int(p)).split('$')[-1]
     except (ValueError, TypeError):
         return False
     return hmac.compare_digest(calc.encode(), attendu.encode())
@@ -1040,6 +1048,9 @@ def verificateur(utilisateur: str, secret_saisi: str, contexte: dict) -> bool:
         with _VERROU_ECHECS, contextlib.suppress(ValueError):
             _ECHECS.remove(jeton)
     return ok
+
+
+verificateur.secret_partage = True       # le nom reçu n'est pas prouvé : le socle l'écrit dans son audit
 
 
 def admin_initial_controle() -> None:
@@ -1522,8 +1533,8 @@ def _op(action: str, **a):
             # l'appliance : un service compromis ne masque pas la trace (revue de sécurité S1-04)
             with verrou():
                 confirmer(a, 'acquittement d\'une alerte')
-                return lever_alerte(code, _auteur(a.get('auteur')))
-        return lever_alerte(code, _auteur(a.get('auteur')))
+                return lever_alerte(code, a.get('auteur'), True)
+        return lever_alerte(code, a.get('auteur'))
     if action == 'config_liste':
         return s.config_liste()
     if action == 'config_courante':
@@ -1597,7 +1608,7 @@ def _op(action: str, **a):
         confirmer_fort(a, 'extinction')
 
         def eteindre():
-            journal(f'extinction demandée par {_auteur(a.get("auteur"))}', 'auth.notice')
+            journal(f'extinction demandée ({_transmis(a.get("auteur"), True)})', 'auth.notice')
             if os.environ.get('SOCLE_APPLI_ACTIF') != '1' and _run(['systemctl', 'poweroff', '--no-block'], 30).returncode:
                 raise Refus('extinction refusée par systemd')
             return {'extinction': True}
@@ -1614,7 +1625,7 @@ def _op(action: str, **a):
             return r
         if action == 'confirmation_changer':
             confirmer(a, 'mot de passe de l\'appliance')
-            confirmation_definir(str(a.get('nouveau') or ''), f'changé depuis l\'interface par {_auteur(a.get("auteur"))}')
+            confirmation_definir(str(a.get('nouveau') or ''), f'changé depuis l\'interface ({_transmis(a.get("auteur"), True)})')
             return {'change': True}
         if action == 'config_ecrire':
             confirmer_fort(a, 'configuration')

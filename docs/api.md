@@ -18,11 +18,13 @@ Identités :
 - **passerelle** : en-tête secret `X-Kyslog-Cle` posé par un reverse-proxy SSO -> `admin`, nom = `Remote-User` ;
 - **local** : comptes locaux (toujours actifs, secours), rôle par compte, TOTP **facultatif** par compte ;
 - **oidc** (Keycloak) et **ad** (Active Directory, LDAPS/StartTLS) : rôle déduit des groupes
-  (`groupes_admin`, `groupes_operateur`, `groupes_lecture`) ;
+  (`groupes_admin`, `groupes_operateur`, `groupes_lecture`). Groupe AD : nom de compte (`sAMAccountName`) ou DN,
+  relu toutes les 15 min ; session OIDC de 4 h au plus ;
 - **jeton d'API** : `Authorization: Bearer kyslog_<…>` (rôle et expiration fixés à la création ; pas d'en-tête CSRF).
 
 Session = cookie `kyslog_session` (HttpOnly, SameSite=Strict, Secure en https). Toute requête qui modifie
 (PUT/POST/PATCH/DELETE) avec cookie exige `X-Requested-With: kyslog` (anti-CSRF).
+Corps d'une requête : 1 Mio au plus (413 `corps.trop_grand`), sauf les envois de fichiers.
 Langue des réponses : en-tête `X-Langue` (fr|en) envoyé par l'interface (langue du navigateur), sinon
 `Accept-Language`, sinon anglais. Erreurs : `{"detail": "texte traduit", "key": "clé.stable"}` ; une action
 destructive sans réauthentification récente répond 401 `auth.reauth` (redemander le mot de passe ou le code TOTP).
@@ -66,7 +68,7 @@ La langue n'est plus un réglage serveur (1.4 : `langue` dans `/api/reglages`) :
 | GET | `/auth/oidc?suivant=/#/…`, `/auth/callback` | — | redirections Keycloak (PKCE) |
 | GET | `/api/v1/me` | `/api/moi` | `{utilisateur, role, source, totp?, …}` |
 | POST | `/api/v1/me/password` | — | compte local : `{current, password, confirmation}` |
-| POST | `/api/v1/me/totp/start`, `/enable`, `/disable` | — | compte local : activer (QR code + clé, puis code) ou désactiver (code courant) la double authentification |
+| POST | `/api/v1/me/totp/start`, `/enable`, `/disable` | — | compte local : activer (QR code + clé, puis code) ou désactiver (code courant) la double authentification ; `password` exigé à chaque appel |
 
 ## Premier démarrage (assistant)
 | Méthode | Route | Rôle |

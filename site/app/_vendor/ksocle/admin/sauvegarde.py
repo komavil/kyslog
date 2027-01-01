@@ -687,7 +687,7 @@ class Sauvegarde:
         _, o = self._destination(brouillon, mdp or None)
         rid, chemin = self.recevoir_debut()
         try:
-            o.recuperer(nom, chemin)
+            o.recuperer(nom, chemin, MAX_RECU)
         except Refus:
             chemin.unlink(missing_ok=True)
             raise

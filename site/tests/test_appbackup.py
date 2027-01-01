@@ -79,9 +79,12 @@ def test_aller_retour_api(tmp_path):
         assert (cible / nom).is_file() and nom.startswith("kyslog-kyslog-test-") and nom.endswith(f"-v{main.VERSION}.kbak")
         # option « inclure tous les journaux » : fichier téléchargé depuis les copies locales
         c.put("/api/v1/appbackup", json={"options": {"inclure_journaux": True}}, headers=H)
+        main.socle.stock.poser("essai_volume", os.urandom(2 << 20).hex())       # fichier de plus de 1 Mio
         cr = c.post("/api/v1/appbackup/create", json={}, headers=H).json()
         brut = c.get(f"/api/v1/appbackup/files/{cr['nom']}", headers=H).content
-        assert brut[:6] == b"KBAK1\n"
+        assert brut[:6] == b"KBAK1\n" and len(brut) > 2 << 20
+        r = c.post("/api/v1/auth/login", content=b" " * ((1 << 20) + 1), headers=H)             # requête ordinaire : refusée
+        assert r.status_code == 413 and r.json()["key"] == "corps.trop_grand"
         # l'état change
         base.inserer([{"recu": datetime.now().astimezone(), "horodatage": None, "hote": "apres", "ip_source": "10.0.0.3", "facilite": 1,
                        "gravite": 6, "appli": "c", "pid": None, "msgid": None, "message": "après", "protocole": "udp",

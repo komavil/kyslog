@@ -65,7 +65,7 @@ Object.assign(I18N.fr, {
   'im.nettoyage_aide': 'Redémarre sur l\'image vérifiée : tout ce qui a été écrit hors du disque de données est effacé.',
   'im.acces': 'Accès système', 'im.acces_aide': 'Compte root de la machine. Son mot de passe ouvre le menu de la console ; le shell et SSH ne s\'ouvrent que pour la durée choisie. Commandes journalisées ; ce qui est changé à la main disparaît au redémarrage.',
   'im.acces_etat': 'Shell et SSH', 'im.acces_ferme': 'fermés', 'im.acces_console': 'shell à la console', 'im.acces_ssh': 'shell à la console et SSH',
-  'im.acces_fin': 'jusqu\'au {f}, ouvert par {p}', 'im.acces_permanent': 'jusqu\'à désactivation, ouvert par {p}', 'im.acces_reseaux': 'Réseaux autorisés en SSH', 'im.acces_tous': 'tous',
+  'im.nom_transmis': '{p} (nom non vérifié)', 'im.acces_fin': 'jusqu\'au {f}, ouvert par {p}', 'im.acces_permanent': 'jusqu\'à désactivation, ouvert par {p}', 'im.acces_reseaux': 'Réseaux autorisés en SSH', 'im.acces_tous': 'tous',
   'im.root': 'Mot de passe root', 'im.root_defini': 'défini', 'im.root_absent': 'non défini', 'im.root_definir': 'Définir le mot de passe root', 'im.root_changer': 'Changer le mot de passe root',
   'im.root_exige': 'À définir avant d\'ouvrir l\'accès système.', 'im.root_nouveau': 'Nouveau mot de passe root (12 caractères au moins)', 'im.root_encore': 'Le même, une seconde fois', 'im.root_differents': 'Les deux mots de passe sont différents.',
   'im.root_change': 'Mot de passe root enregistré.', 'im.root_depannage': 'Redéfini depuis le support d\'installation le {d} : si ce n\'est pas vous, le changer.',
@@ -174,7 +174,7 @@ Object.assign(I18N.en, {
   'im.nettoyage_aide': 'Restarts on the verified image: everything written outside the data disk is wiped.',
   'im.acces': 'System access', 'im.acces_aide': 'The machine\'s root account. Its password opens the console menu; the shell and SSH only open for the chosen time. Commands are logged; manual changes are lost at the next restart.',
   'im.acces_etat': 'Shell and SSH', 'im.acces_ferme': 'closed', 'im.acces_console': 'console shell', 'im.acces_ssh': 'console shell and SSH',
-  'im.acces_fin': 'until {f}, opened by {p}', 'im.acces_permanent': 'until disabled, opened by {p}', 'im.acces_reseaux': 'Networks allowed over SSH', 'im.acces_tous': 'all',
+  'im.nom_transmis': '{p} (name not verified)', 'im.acces_fin': 'until {f}, opened by {p}', 'im.acces_permanent': 'until disabled, opened by {p}', 'im.acces_reseaux': 'Networks allowed over SSH', 'im.acces_tous': 'all',
   'im.root': 'Root password', 'im.root_defini': 'set', 'im.root_absent': 'not set', 'im.root_definir': 'Set the root password', 'im.root_changer': 'Change the root password',
   'im.root_exige': 'Needed before system access can be opened.', 'im.root_nouveau': 'New root password (at least 12 characters)', 'im.root_encore': 'The same, once more', 'im.root_differents': 'The two passwords are different.',
   'im.root_change': 'Root password saved.', 'im.root_depannage': 'Set again from the installation medium on {d}: if this was not you, change it.',
@@ -406,7 +406,12 @@ function imEtapes(r, bloque) {
 
 /* accès système (« acces » de GET /api/v1/immuable) : les formulaires sont dans la fenêtre de confirmation, que le rafraîchissement
    de la page ne touche pas */
-const imAccesEtat = a => (a.permanent ? t('im.acces_permanent', { p: a.par || '?' }) : t('im.acces_fin', { f: imDate(a.fin), p: a.par || '?' }));
+/* mot de passe de l'appliance commun : root n'a pas vérifié ce nom, la page le dit en peu de mots */
+const imAuteur = v => {
+  const m = /^(?:mot de passe de l'appliance confirmé, nom transmis par l'application|appliance password confirmed, name given by the application) ?: (.*)$/.exec(String(v || ''));
+  return m ? t('im.nom_transmis', { p: m[1] }) : String(v || '');
+};
+const imAccesEtat = a => (a.permanent ? t('im.acces_permanent', { p: imAuteur(a.par) || '?' }) : t('im.acces_fin', { f: imDate(a.fin), p: imAuteur(a.par) || '?' }));
 function imAcces(a) {
   const ligne = (k, v) => `<li><span class="k">${esc(t(k))}</span><span class="v">${v}</span></li>`;
   const bouton = (geste, cle, ton = '') => `<button type="button" class="btn${ton}" data-acces="${geste}"${geste === 'ouvrir' && !a.mot_de_passe ? ' disabled' : ''}>${esc(t(cle))}</button>`;
@@ -512,8 +517,11 @@ async function imEteindre() {
   } catch (ex) { toast(texteRefus(ex), true); }
 }
 
+/* étape de l'assistant de configuration : la seule carte qu'elle règle, jamais « Éteindre » ni « Réinitialiser » */
+const IM_ETAPES = { maj: 'im-c-maj', syslog: 'im-c-config' };
 function ecranImmuable(app, ctx) {
-  app.innerHTML = `${entetePage(t('im.titre'))}<div id="im-zone">${htmlChargement()}</div>`;
+  const seule = IM_ETAPES[ctx.etape] || '';
+  app.innerHTML = `${seule ? '' : entetePage(t('im.titre'))}<div id="im-zone">${htmlChargement()}</div>`;
   const zone = () => $('#im-zone');
   // source choisie et dernier résultat de « Rechercher » : gardés d'un rafraîchissement à l'autre
   const suivi = { choix: '', miroir: '', source: null, r: null, dist: null };
@@ -553,7 +561,7 @@ function ecranImmuable(app, ctx) {
     const integ = e.integrite ? `<span class="pill ${e.integrite.ok ? 'pill-ok' : 'pill-danger'}">${esc(t(e.integrite.ok ? 'im.integrite_ok' : 'im.integrite_ko'))}</span> ${quand(e.integrite.ts)}` : '—';
     const al = Object.entries(e.alertes || {});
     const alertes = al.length ? `<ul class="specs">${al.map(([code, a]) => `<li><span class="k">${esc(LANGUE === 'en' ? (a.titre_en || a.titre) : a.titre)}<br><span class="faible">${esc((LANGUE === 'en' && a.message_en) || a.message || '')}</span></span><span class="v"><button type="button" class="btn btn-ghost" data-acq="${esc(code)}"${a.niveau === 'danger' ? ' data-danger="1"' : ''}>${esc(t('im.acquitter'))}</button></span></li>`).join('')}</ul>` : imNote(t('im.aucune_alerte'));
-    const versions = cfg ? (cfg.versions || []).slice(0, 20).map(v => `<tr><td class="mono">${esc(String(v.n))}${v.courante ? ` <span class="pill pill-ok">${esc(t('im.courante'))}</span>` : ''}</td><td>${quand(v.ts)}</td><td>${esc(v.auteur || '')}</td><td>${esc(v.motif || '')}</td><td>${sigVersion(v)}${v.courante || !v.valide ? '' : `<button type="button" class="btn btn-ghost" data-voir="${v.n}">${esc(t('im.voir'))}</button>`}</td></tr>`).join('') : '';
+    const versions = cfg ? (cfg.versions || []).slice(0, 20).map(v => `<tr><td class="mono">${esc(String(v.n))}${v.courante ? ` <span class="pill pill-ok">${esc(t('im.courante'))}</span>` : ''}</td><td>${quand(v.ts)}</td><td>${esc(imAuteur(v.auteur))}</td><td>${esc(v.motif || '')}</td><td>${sigVersion(v)}${v.courante || !v.valide ? '' : `<button type="button" class="btn btn-ghost" data-voir="${v.n}">${esc(t('im.voir'))}</button>`}</td></tr>`).join('') : '';
     const c = (cfg && cfg.courante && cfg.courante.config) || {};
     zone().innerHTML = `
       ${enTete ? `<div class="grille">${enTete}</div>` : ''}
@@ -576,15 +584,15 @@ function ecranImmuable(app, ctx) {
           <input type="file" id="im-fichiers" multiple aria-label="${esc(t('im.source_envoi'))}"><div class="faible" id="im-envoyes">${esc(t('im.envoyes', { l: (maj.envoyes || []).join(', ') || '—' }))}</div>
           <div class="btn-ligne"><button type="button" class="btn" id="im-env">${esc(t('im.envoyer'))}</button><button type="button" class="btn btn-ghost" id="im-vider">${esc(t('im.vider'))}</button></div></div>
         <div class="btn-ligne"><button type="button" class="btn" id="im-verif">${esc(t('im.verifier'))}</button></div>${maj.etat === 'active' || e.maj_en_cours ? imNote(t('im.maj_cours')) : ''}<div id="im-maj-res" aria-live="polite">${suivi.r ? imEtapes(suivi.r, bloque) : ''}</div>
-        ${maj.journal ? `<details><summary>${esc(t('im.maj_journal'))}</summary><pre class="mono">${esc(maj.journal)}</pre></details>` : ''}</div>`)}
+        ${maj.journal ? `<details><summary>${esc(t('im.maj_journal'))}</summary><pre class="mono">${esc(maj.journal)}</pre></details>` : ''}</div>`, 'im-c-maj')}
       ${imCarte('m_config', t('im.config'), `${imNote(t('im.config_aide'))}${imNote(t('im.identite_console'))}${ecart}${etatSig}
         <form class="form-pile" id="im-cfg" novalidate><div class="grille grille-2">
           <div class="champ"><label for="im-sl">${esc(t('im.syslog'))}</label><input class="input mono" id="im-sl" value="${esc(c.syslog || '')}" title="journal.exemple.lan:514"><span class="faible">journal.exemple.lan:514</span></div>
           <div class="champ"><label for="im-lg">${esc(t('im.langue'))}</label><select class="input" id="im-lg"><option value="fr"${c.langue === 'en' ? '' : ' selected'}>Français</option><option value="en"${c.langue === 'en' ? ' selected' : ''}>English</option></select></div></div>
           <div class="btn-ligne"><button type="submit" class="btn btn-primary">${esc(t('im.enregistrer'))}</button></div></form>
-        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>${esc(t('im.n'))}</th><th>${esc(t('im.quand'))}</th><th>${esc(t('im.auteur'))}</th><th>${esc(t('im.motif'))}</th><th></th></tr></thead><tbody>${versions}</tbody></table></div>
+        <div${seule ? ' hidden' : ''}><div class="tbl-wrap"><table class="tbl"><thead><tr><th>${esc(t('im.n'))}</th><th>${esc(t('im.quand'))}</th><th>${esc(t('im.auteur'))}</th><th>${esc(t('im.motif'))}</th><th></th></tr></thead><tbody>${versions}</tbody></table></div>
         <h3>${esc(t('im.dist'))}</h3>${imNote(t('im.dist_aide'))}
-        <div class="btn-ligne"><button type="button" class="btn" id="im-dist">${esc(t('im.dist_lister'))}</button></div><div id="im-dist-res" aria-live="polite">${suivi.dist ? imDistantes(suivi.dist) : ''}</div>`)}
+        <div class="btn-ligne"><button type="button" class="btn" id="im-dist">${esc(t('im.dist_lister'))}</button></div><div id="im-dist-res" aria-live="polite">${suivi.dist ? imDistantes(suivi.dist) : ''}</div></div>`, 'im-c-config')}
       <div class="grille grille-2">
         ${imCarte('cle', t('im.acces'), imAcces(e.acces || {}))}
         ${imCarte('bouclier', t('im.mdp'), `${imNote(t('im.mdp_aide'))}
@@ -596,6 +604,7 @@ function ecranImmuable(app, ctx) {
       ${imCarte('alerte', t('im.eteindre'), `${imNote(t('im.eteindre_aide'))}<div class="btn-ligne"><button type="button" class="btn btn-danger-plein" data-eteindre="1">${esc(t('im.eteindre'))}</button></div>`)}
       ${imCarte('alerte', t('im.reinit'), `${imNote(t('im.reinit_aide'))}<ul class="specs">${['reglages', 'donnees'].map(c => `<li><span class="k">${esc(t(`im.reinit_${c}_aide`, { a: SOCLE.appli }))}</span><span class="v"><button type="button" class="btn btn-danger-plein" data-reinit="${c}">${esc(t(`im.reinit_${c}`))}</button></span></li>`).join('')}</ul>`)}
       ${e.secours ? imCarte('telecharger', t('im.reinstaller'), `${imNote(t('im.reinstaller_aide'))}<div id="im-disques">${htmlChargement()}</div>`) : ''}`;
+    if (seule) for (const c of zone().children) c.hidden = c.id !== seule;
     // panneau gardé tel quel : une progression et le clavier survivent au rafraîchissement
     const la = document.activeElement;
     mv = mv || panneauVoies(ctx, { surFin: charger });

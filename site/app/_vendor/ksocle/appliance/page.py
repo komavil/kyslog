@@ -291,6 +291,8 @@ def installer(app, socle, nom: str) -> Moteur:
         return await appel(request, 'maj_lancer', 'maj', ' '.join(x for x in (q, str(c.get('source') or 'GitHub')) if x),
                            source=c.get('source') or None, couche=q, confirmation=confirmation(request, c))
 
+    socle.envois['/api/v1/immuable/maj/envoi/{fichier}'] = None
+
     @route('PUT', '/api/v1/immuable/maj/envoi/{fichier}')
     async def maj_envoi(request: Request, fichier: str):
         """Fichier d'une mise à jour envoyé depuis le navigateur (réseau sans accès à GitHub) : écrit par le service

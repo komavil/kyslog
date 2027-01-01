@@ -39,6 +39,7 @@ CONFIGURATION = '.kconf'                  # configuration signée d'une applianc
 TYPES = ('smb', 'nfs', 'sftp', 'local')
 PORTS_DESTINATION = {'smb': 445, 'nfs': 2049, 'sftp': 22}
 DELAI = 60
+RECU_MAX = 8 << 30                       # fichier reçu d'une destination : taille annoncée, puis octets comptés
 
 HOTE_RE = re.compile(r'^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$|^\[?[0-9A-Fa-f:.]{2,45}\]?$')
 SEGMENT_RE = re.compile(r'^[A-Za-z0-9._ $@+-]{1,120}$')
@@ -48,6 +49,28 @@ EMPREINTE_RE = re.compile(r'^SHA256:[A-Za-z0-9+/]{43}$')
 # moteur python (aucune ligne de commande construite) : tout caractère imprimable hors séparateurs
 SEGMENT_LIBRE_RE = re.compile(r'^[^\x00-\x1f/\\]{1,120}$')
 UTIL_LIBRE_RE = re.compile(r'^[^\x00-\x1f:/\s]{1,128}$')
+
+
+def _oublier(local: str) -> None:
+    try:
+        os.unlink(local)
+    except FileNotFoundError:
+        pass
+
+
+def _copier(morceaux, local: str, maxi: int) -> None:
+    n = 0
+    with open(local, 'wb') as dst:
+        for m in morceaux:
+            n += len(m)
+            if n > maxi:
+                raise ErreurSauvegarde('trop_gros', limite=maxi >> 20)
+            dst.write(m)
+
+
+def _borne(cmd: list[str], maxi: int) -> list[str]:
+    """Client en ligne de commande : le noyau refuse qu'il écrive un fichier plus grand."""
+    return ['prlimit', f'--fsize={maxi}', '--', *cmd] if maxi and shutil.which('prlimit') else cmd
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -216,8 +239,20 @@ class Destination:
     def lister(self) -> list[dict]:
         return sorted(self._impl().lister(), key=lambda e: e['nom'])
 
-    def recuperer(self, nom: str, local: str):
-        self._impl().recuperer(self._nom(nom), str(local))
+    def recuperer(self, nom: str, local: str, maxi: int = RECU_MAX):
+        """Un serveur hostile peut annoncer peu et envoyer beaucoup : la copie s'arrête à `maxi` octets, rien n'est gardé."""
+        nom, local, impl = self._nom(nom), str(local), self._impl()
+        if any(e['nom'] == nom and e['taille'] > maxi for e in impl.lister()):
+            raise ErreurSauvegarde('trop_gros', limite=maxi >> 20)
+        try:
+            impl.recuperer(nom, local, maxi)
+        except ErreurSauvegarde as e:
+            plein = os.path.exists(local) and os.path.getsize(local) >= maxi       # client arrêté par la limite (RLIMIT_FSIZE)
+            _oublier(local)
+            raise ErreurSauvegarde('trop_gros', limite=maxi >> 20) if plein else e from None
+        if os.path.getsize(local) > maxi:
+            _oublier(local)
+            raise ErreurSauvegarde('trop_gros', limite=maxi >> 20)
 
     def supprimer(self, nom: str):
         self._impl().supprimer(self._nom(nom))
@@ -233,7 +268,7 @@ class Destination:
             impl = self._impl()
             impl.envoyer(a, nom)
             try:
-                impl.recuperer(nom, b)
+                impl.recuperer(nom, b, 1 << 20)
                 with open(b, 'rb') as f:
                     relu = f.read()
                 if relu != contenu:
@@ -307,9 +342,10 @@ class _Local:
         return [{'nom': n, 'taille': os.path.getsize(os.path.join(p, n))} for n in os.listdir(p)
                 if n.endswith(self.d.suffixe) and os.path.isfile(os.path.join(p, n))]
 
-    def recuperer(self, nom, local):
+    def recuperer(self, nom, local, maxi):
         try:
-            shutil.copyfile(os.path.join(self._dossier(), nom), local)
+            with open(os.path.join(self._dossier(), nom), 'rb') as src:
+                _copier(iter(lambda: src.read(BLOC), b''), local, maxi)
         except OSError as e:
             raise ErreurSauvegarde('destination', detail=str(e)[:300]) from None
 
@@ -328,7 +364,7 @@ class _Smb:
     def __init__(self, d: Destination):
         self.d = d
 
-    def _lancer(self, commandes: str, tolerer: tuple = (), long: bool = False) -> str:
+    def _lancer(self, commandes: str, tolerer: tuple = (), long: bool = False, maxi: int = 0) -> str:
         r = self.d.r
         if not shutil.which('smbclient'):
             raise ErreurSauvegarde('outil', outil='smbclient')
@@ -346,7 +382,7 @@ class _Smb:
             # délai : connexion bornée par -t ; un transfert long (gros fichier) a droit à 10 min de plus
             limite = self.d.delai + (600 if long else 10)
             try:
-                p = subprocess.run(cmd, capture_output=True, timeout=limite)
+                p = subprocess.run(_borne(cmd, maxi), capture_output=True, timeout=limite)
             except subprocess.TimeoutExpired:
                 raise ErreurSauvegarde('delai', delai=limite) from None
         finally:
@@ -385,8 +421,8 @@ class _Smb:
                 res.append({'nom': m.group(1), 'taille': int(m.group(3))})
         return res
 
-    def recuperer(self, nom, local):
-        self._lancer(f'{self._cd()}get "{nom}" "{local}"', long=True)
+    def recuperer(self, nom, local, maxi):
+        self._lancer(f'{self._cd()}get "{nom}" "{local}"', long=True, maxi=maxi)
 
     def supprimer(self, nom):
         self._lancer(f'{self._cd()}del "{nom}"')
@@ -399,7 +435,7 @@ class _Sftp:
     def __init__(self, d: Destination):
         self.d = d
 
-    def _lancer(self, lot: str, long: bool = False) -> str:
+    def _lancer(self, lot: str, long: bool = False, maxi: int = 0) -> str:
         r = self.d.r
         for outil in ('sftp', 'sshpass'):
             if not shutil.which(outil):
@@ -415,7 +451,7 @@ class _Sftp:
                f"{r['utilisateur']}@{r['hote'].strip('[]')}"]
         limite = self.d.delai + (600 if long else 30)
         try:
-            p = subprocess.run(cmd, input=lot.encode(), capture_output=True, timeout=limite,
+            p = subprocess.run(_borne(cmd, maxi), input=lot.encode(), capture_output=True, timeout=limite,
                                env=dict(os.environ, SSHPASS=self.d.mdp))
         except subprocess.TimeoutExpired:
             raise ErreurSauvegarde('delai', delai=limite) from None
@@ -457,8 +493,8 @@ class _Sftp:
                 res.append({'nom': ch[8], 'taille': int(ch[4])})
         return res
 
-    def recuperer(self, nom, local):
-        self._lancer(f'{self._cd()}get "{nom}" "{local}"\n', long=True)
+    def recuperer(self, nom, local, maxi):
+        self._lancer(f'{self._cd()}get "{nom}" "{local}"\n', long=True, maxi=maxi)
 
     def supprimer(self, nom):
         self._lancer(f'{self._cd()}rm "{nom}"\n')
@@ -546,11 +582,10 @@ class _SmbPy:
                     if e.is_file() and e.name.endswith(self.d.suffixe)]
         return self._faire(f)
 
-    def recuperer(self, nom, local):
+    def recuperer(self, nom, local, maxi):
         def f(smb, kw):
-            with smb.open_file(self._p(nom), mode='rb', **kw) as src, open(local, 'wb') as dst:
-                for morceau in iter(lambda: src.read(BLOC), b''):
-                    dst.write(morceau)
+            with smb.open_file(self._p(nom), mode='rb', **kw) as src:
+                _copier(iter(lambda: src.read(BLOC), b''), local, maxi)
         self._faire(f)
 
     def supprimer(self, nom):
@@ -643,12 +678,11 @@ class _SftpPy:
             return [{'nom': e.filename, 'taille': e.st_size or 0} for e in entrees if e.filename.endswith(self.d.suffixe)]
         return self._faire(f)
 
-    def recuperer(self, nom, local):
+    def recuperer(self, nom, local, maxi):
         def f(sftp):
-            with sftp.open(self._p(nom), 'rb') as src, open(local, 'wb') as dst:
-                src.prefetch()
-                for morceau in iter(lambda: src.read(BLOC), b''):
-                    dst.write(morceau)
+            with sftp.open(self._p(nom), 'rb') as src:
+                src.prefetch(min(src.stat().st_size or 0, maxi))
+                _copier(iter(lambda: src.read(BLOC), b''), local, maxi)
         self._faire(f)
 
     def supprimer(self, nom):
@@ -781,21 +815,20 @@ class _Nfs:
             return res
         return self._faire(f)
 
-    def recuperer(self, nom, local):
+    def recuperer(self, nom, local, maxi):
         def f(lib, ctx):
             fh = ctypes.c_void_p()
             if lib.nfs_open(ctx, self._p(nom), os.O_RDONLY, ctypes.byref(fh)) != 0:
                 raise ErreurSauvegarde('destination', detail=self._err(lib, ctx))
             try:
                 tampon = ctypes.create_string_buffer(BLOC)
-                with open(local, 'wb') as dst:
-                    while True:
-                        n = lib.nfs_read(ctx, fh, BLOC, tampon)
-                        if n < 0:
-                            raise ErreurSauvegarde('destination', detail=self._err(lib, ctx))
-                        if n == 0:
-                            break
-                        dst.write(tampon.raw[:n])
+
+                def lire():
+                    n = lib.nfs_read(ctx, fh, BLOC, tampon)
+                    if n < 0:
+                        raise ErreurSauvegarde('destination', detail=self._err(lib, ctx))
+                    return tampon.raw[:n]
+                _copier(iter(lire, b''), local, maxi)
             finally:
                 lib.nfs_close(ctx, fh)
         self._faire(f, long=True)

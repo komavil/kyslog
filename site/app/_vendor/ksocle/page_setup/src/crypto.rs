@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Empreinte du mot de passe et chiffrement des secrets, identiques aux applis (ksocle.admin.acces.hacher, configfile.py) :
-//! scrypt N=2^15 r=8 p=1 (clé 32 octets), AES-256-GCM, sel 16 octets, nonce 12 octets, AAD « <format>-file-1 ».
+//! scrypt N=2^15 r=8 p=3 (OWASP ; p=1 pour une appli dont le schéma ne connaît pas encore p=3), clé 32 octets, AES-256-GCM, sel 16 octets, nonce 12 octets, AAD « <format>-file-1 ».
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -8,31 +8,36 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use serde_json::{json, Value};
 
-fn cle(phrase: &str, sel: &[u8]) -> [u8; 32] {
-    let p = scrypt::Params::new(15, 8, 1).expect("paramètres scrypt");
+fn cle(phrase: &str, sel: &[u8], p: u32) -> [u8; 32] {
+    let p = scrypt::Params::new(15, 8, p).expect("paramètres scrypt");
     let mut k = [0u8; 32];
     scrypt::scrypt(phrase.as_bytes(), sel, &p, &mut k).expect("scrypt");
     k
 }
 
-/// Empreinte au format des applis : scrypt$15$8$1$<sel b64>$<empreinte b64>.
-pub fn hash_mot_de_passe(mdp: &str, sel: [u8; 16]) -> Result<String, String> {
+/// Coût admis par l'appli : le plus fort que son schéma nomme.
+pub fn cout(schema: &Value) -> u32 {
+    if schema.to_string().contains("scrypt-n15-r8-p3") { 3 } else { 1 }
+}
+
+/// Empreinte au format des applis : scrypt$15$8$<p>$<sel b64>$<empreinte b64>.
+pub fn hash_mot_de_passe(mdp: &str, sel: [u8; 16], p: u32) -> Result<String, String> {
     let n = mdp.chars().count();
     if !(12..=200).contains(&n) || mdp.chars().any(|c| c.is_control()) {
         return Err("mot de passe : 12 à 200 caractères, sur une ligne".into());
     }
-    Ok(format!("scrypt$15$8$1${}${}", B64.encode(sel), B64.encode(cle(mdp, &sel))))
+    Ok(format!("scrypt$15$8${p}${}${}", B64.encode(sel), B64.encode(cle(mdp, &sel, p))))
 }
 
-pub fn chiffrer(secrets: &Value, phrase: &str, aad: &str, sel: [u8; 16], nonce: [u8; 12]) -> Result<Value, String> {
+pub fn chiffrer(secrets: &Value, phrase: &str, aad: &str, sel: [u8; 16], nonce: [u8; 12], p: u32) -> Result<Value, String> {
     if phrase.chars().count() < 12 {
         return Err("phrase de passe : 12 caractères minimum".into());
     }
     let clair = serde_json::to_vec(secrets).map_err(|e| e.to_string())?;
-    let c = Aes256Gcm::new_from_slice(&cle(phrase, &sel)).map_err(|e| e.to_string())?;
+    let c = Aes256Gcm::new_from_slice(&cle(phrase, &sel, p)).map_err(|e| e.to_string())?;
     let n = Nonce::try_from(&nonce[..]).map_err(|_| "chiffrement impossible".to_string())?;
     let ct = c.encrypt(&n, Payload { msg: &clair, aad: aad.as_bytes() }).map_err(|_| "chiffrement impossible".to_string())?;
-    Ok(json!({"kdf": "scrypt-n15-r8-p1", "cipher": "AES-256-GCM", "salt": B64.encode(sel),
+    Ok(json!({"kdf": format!("scrypt-n15-r8-p{p}"), "cipher": "AES-256-GCM", "salt": B64.encode(sel),
               "nonce": B64.encode(nonce), "ct": B64.encode(ct)}))
 }
 
@@ -42,7 +47,8 @@ pub fn dechiffrer(enc: &Value, phrase: &str, aad: &str) -> Result<Value, String>
             .map_err(|_| format!("secrets.{k} : base64 invalide"))
     };
     let (sel, nonce, ct) = (champ("salt")?, champ("nonce")?, champ("ct")?);
-    let c = Aes256Gcm::new_from_slice(&cle(phrase, &sel)).map_err(|e| e.to_string())?;
+    let p = if enc["kdf"] == "scrypt-n15-r8-p3" { 3 } else { 1 };
+    let c = Aes256Gcm::new_from_slice(&cle(phrase, &sel, p)).map_err(|e| e.to_string())?;
     let n = Nonce::try_from(&nonce[..]).map_err(|_| "secrets.nonce : 12 octets attendus".to_string())?;
     let clair = c
         .decrypt(&n, Payload { msg: &ct, aad: aad.as_bytes() })

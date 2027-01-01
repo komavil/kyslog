@@ -28,7 +28,7 @@ let METHODES = null;       /* réponse de /api/v1/auth/methods, posée au charge
 const surAppliance = () => !!(METHODES && METHODES.appliance);
 let PAGES_OFFERTES = null;  /* pages que le serveur offre (/api/v1/auth/methods › pages), posées par la coquille ; null : toutes sauf « logs » */
 const pageOfferte = r => (PAGES_OFFERTES ? ['settings', 'immuable'].includes(r) || PAGES_OFFERTES.includes(r) : r !== 'logs');
-let ERREUR_RETOUR = null;   /* motif d'un refus OIDC (?erreur=…), posé par l'appli au démarrage */
+let ERREUR_RETOUR = null;   /* refus OIDC : référence lue dans ?erreur=… par l'appli ; son motif vient du serveur */
 
 const ICA = {
   cle: '<svg class="ico" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M14 9l2 2"/></svg>',
@@ -173,17 +173,19 @@ function dialogue({ titre, large = false, surFermer } = {}) {
   document.body.append(voile, d);
   return { el: $('.dlg-corps', d), fermer };
 }
-function confirmer(titre, texte, libelle = t('commun.confirmer')) {
+/* `option` : texte d'une case, cochée d'avance ; la réponse est alors false ou { option: cochée } */
+function confirmer(titre, texte, libelle = t('commun.confirmer'), option = '') {
   return new Promise(res => {
     let reponse = false;
     const dl = dialogue({ titre, surFermer: () => res(reponse) });
-    dl.el.innerHTML = `<p class="dlg-texte"></p><div class="btn-ligne"><button type="button" class="btn btn-ghost" data-r="non">${esc(t('commun.annuler'))}</button>
+    dl.el.innerHTML = `<p class="dlg-texte"></p>${option ? '<label class="case"><input type="checkbox" data-option checked><span></span></label>' : ''}<div class="btn-ligne"><button type="button" class="btn btn-ghost" data-r="non">${esc(t('commun.annuler'))}</button>
       <button type="button" class="btn btn-danger-plein" data-r="oui">${esc(libelle)}</button></div>`;
     $('.dlg-texte', dl.el).textContent = texte;
+    if (option) $('.case span', dl.el).textContent = option;
     dl.el.addEventListener('click', e => {
       const b = e.target.closest('[data-r]');
       if (!b) return;
-      reponse = b.dataset.r === 'oui';
+      reponse = b.dataset.r === 'oui' && (!option || { option: $('[data-option]', dl.el).checked });
       dl.fermer();
     });
     $('[data-r="non"]', dl.el).focus();
@@ -319,7 +321,8 @@ function ecranConnexion(hote, etat, { ancre = '', expiree = false, surConnecte }
   const formulaire = etat.local || etat.ad;
   const suivant = '/' + (ancre && ancre.startsWith('#/') ? ancre : SOCLE.accueil);
   const aideId = t(etat.ad && etat.local ? 'cnx.aide_id_mixte' : etat.ad ? 'cnx.aide_id_ad' : 'cnx.aide_id_local');
-  const erreurRetour = ERREUR_RETOUR;
+  /* le motif vient du serveur, jamais de l'adresse : un lien forgé n'affiche rien */
+  const retour = ERREUR_RETOUR ? api(`/api/v1/auth/methods?erreur=${encodeURIComponent(ERREUR_RETOUR)}`, { publique: true }).then(r => r.erreur_retour, () => null) : null;
   ERREUR_RETOUR = null;
   hote.innerHTML = `<div class="auth-wrap">
     <aside class="auth-side">
@@ -350,10 +353,12 @@ function ecranConnexion(hote, etat, { ancre = '', expiree = false, surConnecte }
       ${etat.passerelle ? `<p class="auth-pied">${ICA.passerelle}<span>${esc(ts('cnx.portail'))}</span></p>` : ''}
       <p class="auth-pied"><button type="button" class="lien-btn" id="cx-apropos">${esc(t('apropos.menu'))}</button><span class="faible">· v${esc(etat.version || '')}</span></p>`;
     $('#cx-apropos', carte).addEventListener('click', () => ouvrirAPropos());
-    if (erreurRetour) {
-      $('#cx-retour', carte).innerHTML = `<div class="note note-danger" role="alert">${ICA.alerte}<span></span></div>`;
-      $('#cx-retour span', carte).textContent = t('cnx.refus_keycloak', { e: erreurRetour });
-    }
+    const zr = $('#cx-retour', carte);
+    if (retour) retour.then(e => {
+      if (!e) return;
+      zr.innerHTML = `<div class="note note-danger" role="alert">${ICA.alerte}<span></span></div>`;
+      $('span', zr).textContent = t('cnx.refus_keycloak', { e });
+    });
     /* formulaire en haut, focus clavier sur l'identifiant ; OIDC actif : « ou » puis le bouton du fournisseur en
        dessous ; OIDC seul : focus sur son bouton */
     const form = $('#f-cnx', carte), k = $('#cx-oidc', carte);
@@ -1343,7 +1348,7 @@ function ecranAccesSecurite(app, ctx) {
     const ligne = (k, v) => `<li><span class="k">${esc(t(k))}</span><span class="v">${v}</span></li>`;
     const zs = $('#ac-ses', app), zm = $('#ac-mdp', app);
     if (zs) {
-      zs.innerHTML = `<ul class="specs">${ligne('ses.inactivite', esc(dureeH(r.inactivite)))}${ligne('ses.duree_max', esc(dureeH(r.duree_max)))}
+      zs.innerHTML = `<ul class="specs">${ligne('ses.inactivite', esc(dureeH(r.inactivite)))}${ligne('ses.duree_max', esc(r.duree_oidc && !cfg.compte_unique ? t('ses.duree_oidc', { d: dureeH(r.duree_max), o: dureeH(r.duree_oidc) }) : dureeH(r.duree_max)))}
         ${ligne('ses.cookie', esc(t('ses.cookie_v')))}${ligne('ses.role', esc(t('ses.role_v')))}
         ${cfg.compte_unique ? '' : ligne('ac.passerelle', pillEtat(cfg.passerelle))}</ul>
         ${cfg.compte_unique ? '' : `<div class="note">${ICA.passerelle}<span>${cfg.passerelle ? esc(t('ac.passerelle_on')) : `${esc(t('ac.passerelle_off'))} <code>${esc(SOCLE.appli.toUpperCase())}_CLE_PASSERELLE</code>).`}</span></div>`}
@@ -1391,10 +1396,12 @@ function ecranAccesSecurite(app, ctx) {
         const d = e.target.closest('[data-suppr]');
         if (!d) return;
         const u = d.dataset.suppr;
-        if (!await confirmer(t('ac.l_suppr_titre'), t('ac.l_suppr_texte', { u }), t('commun.supprimer'))) return;
         try {
-          cfg.locaux = await avecReauth(x => api(`/api/v1/access/local/${encodeURIComponent(u)}`, { method: 'DELETE', body: x, signal: ctx.signal }));
-          if (ctx.actif()) majCfg(cfg);
+          const siens = (await api('/api/v1/access/tokens', { signal: ctx.signal }).catch(() => [])).filter(j => j.cree_par === u);
+          const r = await confirmer(t('ac.l_suppr_titre'), t('ac.l_suppr_texte', { u }), t('commun.supprimer'), siens.length ? t('ac.l_suppr_jetons', { l: siens.map(j => j.nom).join(', ') }) : '');
+          if (!r) return;
+          cfg.locaux = await avecReauth(x => api(`/api/v1/access/local/${encodeURIComponent(u)}`, { method: 'DELETE', body: Object.assign({}, x, r.option ? { revoke_tokens: true } : {}), signal: ctx.signal }));
+          if (ctx.actif()) { majCfg(cfg); if (siens.length) await jetons(); }
           toast(t('ac.l_suppr_ok', { u }));
         } catch (ex) { if (!estAnnulation(ex)) toast(t('commun.refuse', { e: texteRefus(ex) }), true); }
       });
@@ -1577,7 +1584,7 @@ function ecranSetup(app, ctx) {
       if (ctx.signal) ctx.signal.addEventListener('abort', fin);         // sortie de #/setup : la page intégrée aussi
       ctrl.signal.addEventListener('abort', () => nettoyages.forEach(fn => { try { fn(); } catch (e) { console.error(e); } }));
       ec.fn(zone, {
-        params: new URLSearchParams(qs || ''), segments: chemin.split('/').slice(1), integre: true, signal: ctrl.signal, actif: () => !ctrl.signal.aborted,
+        params: new URLSearchParams(qs || ''), segments: chemin.split('/').slice(1), integre: true, etape: etape.id, signal: ctrl.signal, actif: () => !ctrl.signal.aborted,
         surNettoyage: fn => nettoyages.push(fn),
         intervalle: (fn, ms) => { const id = setInterval(() => { if (!ctrl.signal.aborted && !document.hidden) fn(); }, ms); nettoyages.push(() => clearInterval(id)); },
       });
@@ -1714,7 +1721,7 @@ function ecranMisesAJour(app, ctx) {
       <div class="champ" data-pour="github"><label>${esc(t('maj.depot'))}</label><input class="input mono" data-c="depot" value="${esc(s.depot || '')}" placeholder="owner/${esc(SOCLE.appli)}"${admin ? '' : ' disabled'}></div>
       <div class="champ" data-pour="gitlab http"><label>${esc(t('maj.url'))}</label><input class="input mono" data-c="url" value="${esc(s.url || '')}" placeholder="https://gitlab.exemple.lan"${admin ? '' : ' disabled'}><span class="aide" data-pour="http">${esc(t('maj.http_aide'))}</span></div>
       <div class="champ" data-pour="gitlab"><label>${esc(t('maj.projet'))}</label><input class="input mono" data-c="projet" value="${esc(s.projet || '')}" placeholder="groupe/${esc(SOCLE.appli)}"${admin ? '' : ' disabled'}></div>
-      <div class="note">${ICA.info}<span>${esc(t('maj.fichier_docker'))}</span></div>
+      ${m.mode === 'docker' ? `<div class="note">${ICA.info}<span>${esc(t('maj.fichier_docker'))}</span></div>` : ''}
       <div class="form-erreur" role="alert" data-err></div>
       ${admin ? `<div class="btn-ligne"><button type="submit" class="btn btn-primary">${esc(t('commun.enregistrer'))}</button></div>` : ''}</form>`;
     const f = $('form', z);
@@ -2967,18 +2974,21 @@ async function ouvrirMonCompte() {
     });
     const z = $('#mc-totp', dl.el);
     if (!z) return;
+    const champMdp = `<div class="champ"><label for="mc-tp">${esc(t('compte.mdp_actuel'))}</label><input class="input" id="mc-tp" type="password" autocomplete="current-password" required></div>`;
     if (m.totp) {
-      z.innerHTML = `<form class="form-ligne" novalidate>${champCode6('mc-t', 'compte.totp_desac_aide')}<button type="submit" class="btn btn-danger">${esc(t('compte.totp_desactiver'))}</button></form><div class="form-erreur" role="alert" data-err></div>`;
+      z.innerHTML = `<form class="form-pile" novalidate><div class="form-2">${champMdp}${champCode6('mc-t', 'compte.totp_desac_aide')}</div><div class="form-erreur" role="alert" data-err></div><div class="btn-ligne"><button type="submit" class="btn btn-danger">${esc(t('compte.totp_desactiver'))}</button></div></form>`;
       $('form', z).addEventListener('submit', async e => {
         e.preventDefault();
-        try { const r = await api('/api/v1/me/totp/disable', { method: 'POST', body: { code: $('#mc-t', z).value.trim() } }); toast(r.detail); rendu(); }
+        try { const r = await api('/api/v1/me/totp/disable', { method: 'POST', body: { code: $('#mc-t', z).value.trim(), password: $('#mc-tp', z).value } }); toast(r.detail); rendu(); }
         catch (ex) { $('[data-err]', z).textContent = texteRefus(ex); }
       });
     } else {
-      z.innerHTML = `<button type="button" class="btn" id="mc-act">${ICA.bouclier}${esc(t('compte.totp_activer'))}</button><div class="form-erreur" role="alert" data-err></div>`;
-      $('#mc-act', z).addEventListener('click', async () => {
+      z.innerHTML = `<form class="form-pile" novalidate>${champMdp}<div class="form-erreur" role="alert" data-err></div><div class="btn-ligne"><button type="submit" class="btn" id="mc-act">${ICA.bouclier}${esc(t('compte.totp_activer'))}</button></div></form>`;
+      $('form', z).addEventListener('submit', async ev => {
+        ev.preventDefault();
         try {
-          const b = await api('/api/v1/me/totp/start', { method: 'POST', body: {} });
+          const password = $('#mc-tp', z).value;
+          const b = await api('/api/v1/me/totp/start', { method: 'POST', body: { password } });
           z.innerHTML = `<form class="form-pile" novalidate>${htmlBlocTotp()}${champCode6('mc-t')}<div class="form-erreur" role="alert" data-err></div>
             <div class="btn-ligne"><button type="submit" class="btn btn-primary">${esc(t('wiz.activer'))}</button></div></form>`;
           const f2 = $('form', z);
@@ -2986,7 +2996,7 @@ async function ouvrirMonCompte() {
           focusDiffere($('#mc-t', f2), z);
           f2.addEventListener('submit', async e => {
             e.preventDefault();
-            try { const r = await api('/api/v1/me/totp/enable', { method: 'POST', body: { code: $('#mc-t', f2).value.trim() } }); toast(r.detail); rendu(); }
+            try { const r = await api('/api/v1/me/totp/enable', { method: 'POST', body: { code: $('#mc-t', f2).value.trim(), password } }); toast(r.detail); rendu(); }
             catch (ex) { $('[data-err]', f2).textContent = texteRefus(ex); }
           });
         } catch (ex) { $('[data-err]', z).textContent = texteRefus(ex); }

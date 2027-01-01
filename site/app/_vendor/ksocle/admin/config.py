@@ -39,21 +39,25 @@ class Section:
     secrets: tuple[str, ...] = ()
 
 
-def _cle(phrase: str, sel: bytes) -> bytes:
-    return hashlib.scrypt(phrase.encode(), salt=sel, n=2 ** 15, r=8, p=1, maxmem=64 << 20, dklen=32)
+def _cle(phrase: str, sel: bytes, p: int = 3) -> bytes:
+    """scrypt N=2^15 r=8 p=3 (OWASP) ; fichier sans « p » : p=1, écrit par une version d'avant."""
+    return hashlib.scrypt(phrase.encode(), salt=sel, n=2 ** 15, r=8, p=p, maxmem=64 << 20, dklen=32)
 
 
 def chiffrer(phrase: str, donnees: dict) -> dict:
     sel, nonce = secrets.token_bytes(16), secrets.token_bytes(12)
     brut = AESGCM(_cle(phrase, sel)).encrypt(nonce, json.dumps(donnees).encode(), b"socle-config")
-    return {"chiffrement": "scrypt-aes256gcm", "sel": base64.b64encode(sel).decode(),
+    return {"chiffrement": "scrypt-aes256gcm", "p": 3, "sel": base64.b64encode(sel).decode(),
             "nonce": base64.b64encode(nonce).decode(), "donnees": base64.b64encode(brut).decode()}
 
 
 def dechiffrer(phrase: str, bloc: dict) -> dict:
     try:
         sel, nonce = base64.b64decode(bloc["sel"]), base64.b64decode(bloc["nonce"])
-        brut = AESGCM(_cle(phrase, sel)).decrypt(nonce, base64.b64decode(bloc["donnees"]), b"socle-config")
+        p = bloc.get("p", 1)
+        if type(p) is not int or p not in (1, 3):
+            raise ValueError("p")
+        brut = AESGCM(_cle(phrase, sel, p)).decrypt(nonce, base64.b64decode(bloc["donnees"]), b"socle-config")
         return json.loads(brut)
     except (InvalidTag, KeyError, ValueError, TypeError):
         raise Refus(400, "config.phrase_fausse")

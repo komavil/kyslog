@@ -475,7 +475,7 @@ def test_socle_confirmer_par_le_moteur(env):
     m, s, _ = env
     m.confirmation_definir('un-mot-de-passe-long', 'test')
     s.VERIFICATEUR = m.verificateur
-    assert s.confirmer({'machine': f'{NOM}-01a', 'utilisateur': 'adm', 'secret': 'un-mot-de-passe-long'}, 'x') == 'adm'
+    assert s.confirmer({'machine': f'{NOM}-01a', 'utilisateur': 'adm', 'secret': 'un-mot-de-passe-long'}, 'x') == m._transmis('adm', True)
     with pytest.raises(s.SocleErreur):
         s.confirmer({'machine': 'autre', 'utilisateur': 'adm', 'secret': 'un-mot-de-passe-long'}, 'x')
     with pytest.raises(s.SocleErreur):
@@ -623,7 +623,7 @@ def test_unites_systemd():
 
 def _autres_unites():
     s = unite(f'{NOM}.service')['Service']
-    assert s['EnvironmentFile'] == f'/run/{NOM}-env/{NOM}.env' and f'uvicorn {D.paquet}.{D.entree}:app ' in s['ExecStart']
+    assert s['EnvironmentFile'] == f'/run/{NOM}-env/{NOM}.env' and f' -m {D.paquet}._vendor.ksocle.serveur {D.paquet}.{D.entree}:app ' in s['ExecStart']
     assert f'--port {D.port_https}' in s['ExecStart'] and '--ssl-certfile' in s['ExecStart']
     assert '--workers 1' in s['ExecStart']
     assert set(s['ReadWritePaths'].split()) == {f'/var/lib/{NOM}/data', f'/var/lib/{NOM}/maj'}

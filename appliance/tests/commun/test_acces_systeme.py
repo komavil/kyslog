@@ -44,7 +44,7 @@ def test_ouvrir_demande_mot_de_passe_root_et_confirmation(acces):
     assert acces.op('root_mot_de_passe', nouveau=SECRET, confirmation=CONF)['mot_de_passe'] is True
     assert SECRET.encode() not in b''.join(acces.garde.values()), 'le mot de passe est gardé en empreinte'
     r = acces.op('acces_systeme_ouvrir', duree='8h', ssh=True, reseaux=['192.0.2.0/24'], confirmation=CONF)
-    assert r['ouvert'] and r['ssh'] and r['par'] == 'adm' and r['reseaux'] == ['192.0.2.0/24'] and r['fin'] and not r['permanent']
+    assert r['ouvert'] and r['ssh'] and r['par'] == acces.m._transmis('adm', True) and r['reseaux'] == ['192.0.2.0/24'] and r['fin'] and not r['permanent']
     assert acces.op('acces_systeme_lire')['ouvert'] is True
     # fermer durcit : sans confirmation
     assert acces.op('acces_systeme_fermer')['ouvert'] is False and ['ombre', False] in acces.faits

@@ -9,11 +9,12 @@ Rôles : `reader` (Lecture) ⊂ `operator` (Opérateur) ⊂ `admin` (Administrat
   « authorization code » + PKCE S256 + state + nonce, client confidentiel (secret) ou public (PKCE seul), id_token
   vérifié (JWKS, alg asymétrique, émetteur, audience, horloge), rôle selon les groupes / rôles lus dans les claims
   (chemin imbriqué), bouton « Tester la connexion » (claims reçus, masqués) ; détail dans .oidc ;
-- Active Directory : LDAPS (ou StartTLS), compte de liaison, groupes imbriqués (LDAP_MATCHING_RULE_IN_CHAIN) ;
+- Active Directory : LDAPS (ou StartTLS), compte de liaison, groupes imbriqués (LDAP_MATCHING_RULE_IN_CHAIN), reconnus par leur
+  SID, leur DN ou leur sAMAccountName, relus toutes les 15 min ;
 - jetons d'API : `Authorization: Bearer <appli>_…`, empreinte SHA-256 seule gardée, rôle et expiration ;
 - passerelle : en-tête secret `X-<Appli>-Cle` posé par un reverse-proxy SSO -> admin.
 
-Session : cookie signé HMAC-SHA256 (HttpOnly, SameSite=Strict, Secure en https), 8 h d'inactivité / 24 h au plus ;
+Session : cookie signé HMAC-SHA256 (HttpOnly, SameSite=Strict, Secure en https), 8 h d'inactivité / 24 h au plus (OIDC : 4 h) ;
 rôle recalculé à chaque requête ; `reset-admin` ferme toutes les sessions (génération de session). Session OIDC :
 l'id_token reçu et vérifié est gardé en mémoire du serveur seulement (le cookie n'en porte qu'une référence
 aléatoire), oublié à la déconnexion, à la fermeture des sessions ou après 24 h, et envoyé en `id_token_hint` à
@@ -45,9 +46,10 @@ from .. import acces as _a
 from .. import paresse
 from . import lecture as _lecture
 from . import oidc as _o
-from ..confiance import verifier_mdp  # noqa: F401 - aussi lu ici par les applis
+from ..confiance import SCRYPT, verifier_mdp  # noqa: F401 - aussi lu ici par les applis
 from ..sceau import SceauErreur, cle_volatile
 from ..setup import HASH_RE
+from .frein import ESSAIS_FENETRE, ESSAIS_MAX, Essai, Frein
 from .messages import Refus
 from .scelles import CHAMPS_JETON, ENROLEMENT, exiger
 
@@ -63,6 +65,7 @@ NIVEAU = {r: i for i, r in enumerate(ROLES)}
 METHODES = ("local", "oidc", "ad", "jeton", "passerelle", "dev")
 NOM_LOCAL = re.compile(r"^[a-z][a-z0-9_-]{2,31}$")
 _GROUPE = re.compile(r"^[^\x00-\x1f]{1,256}$")
+_SID = re.compile(r"^S-1-\d+(-\d+)+$", re.I)
 _CODE = re.compile(r"^[0-9A-F]{16}$")
 _GROUPES = (("admin", "groupes_admin"), ("operator", "groupes_operateur"), ("reader", "groupes_lecture"))
 # fonctions de la page Accès & sécurité, dans l'ordre de ses onglets ; l'appli choisit celles qu'elle propose
@@ -70,7 +73,10 @@ _GROUPES = (("admin", "groupes_admin"), ("operator", "groupes_operateur"), ("rea
 FONCTIONS = ("comptes", "totp", "oidc", "ad", "jetons", "sessions")
 FONCTIONS_OBLIGATOIRES = ("comptes", "sessions")
 MDP_MIN, MDP_MAX = 12, 1024
-ESSAIS_MAX, ESSAIS_FENETRE = 5, 300
+SESSION_OIDC = 4 * 3600       # rôle lu dans le jeton à la connexion seulement : session plus courte
+AD_RELIRE = 15 * 60           # groupes et état du compte AD relus par le compte de liaison
+AD_GRACE = 3600               # annuaire injoignable : dernière lecture gardée au plus
+CONNU_DUREE = 180 * 86400     # cookie du navigateur déjà connecté (frein.py)
 
 
 def fonctions_acces(choix=None) -> tuple[str, ...]:
@@ -130,8 +136,19 @@ class Identite:
 # --------------------------------------------------------------------------------------------- mots de passe / TOTP
 def hacher(mdp: str) -> str:
     sel = secrets.token_bytes(16)
-    h = hashlib.scrypt(mdp.encode(), salt=sel, n=2 ** 15, r=8, p=1, maxmem=64 << 20, dklen=32)
-    return f"scrypt$15$8$1${base64.b64encode(sel).decode()}${base64.b64encode(h).decode()}"
+    n, r, p = SCRYPT
+    h = hashlib.scrypt(mdp.encode(), salt=sel, n=2 ** n, r=r, p=p, maxmem=64 << 20, dklen=32)
+    return f"scrypt${n}${r}${p}${base64.b64encode(sel).decode()}${base64.b64encode(h).decode()}"
+
+
+def _meme(a, b) -> bool:
+    """Comparaison à durée constante ; octets : hmac.compare_digest refuse un texte qui n'est pas en ASCII."""
+    return hmac.compare_digest(str(a).encode("utf-8", "surrogatepass"), str(b).encode("utf-8", "surrogatepass"))
+
+
+def mdp_factice(mdp: str) -> None:
+    """Compte inconnu : même calcul que pour un compte local, le temps de réponse ne dit pas lequel existe."""
+    verifier_mdp(mdp, "scrypt${}${}${}$".format(*SCRYPT) + "A" * 22 + "==$" + "A" * 43 + "=")
 
 
 def totp_nouveau() -> str:
@@ -196,6 +213,24 @@ def role_des_groupes(groupes: list[str], cfg: dict, segments: bool = True) -> st
     return None
 
 
+def role_ad(groupes: list[str], cfg: dict) -> str | None:
+    """`groupes` : entrées du réglage reconnues dans l'annuaire (Acces.ad_authentifier), comparées telles quelles."""
+    vus = {_norme(g) for g in groupes}
+    return next((role for role, cle in _GROUPES if any(_norme(g) in vus for g in cfg.get(cle, []))), None)
+
+
+def sid_texte(b: bytes) -> str:
+    """SID binaire de l'annuaire (MS-DTYP 2.4.2.2) -> « S-1-5-21-… » ; "" s'il est mal formé."""
+    if not isinstance(b, bytes) or len(b) < 8 or len(b) != 8 + 4 * b[1]:
+        return ""
+    return "-".join(["S", str(b[0]), str(int.from_bytes(b[2:8], "big")),
+                     *(str(int.from_bytes(b[i:i + 4], "little")) for i in range(8, len(b), 4))])
+
+
+def _dn(v) -> str:
+    return re.sub(r"\s*([,=])\s*", r"\1", _norme(v))
+
+
 def role_oidc(groupes: list[str], cfg: dict) -> str | None:
     return role_des_groupes(groupes, cfg, segments=cfg.get("fournisseur") == "keycloak")
 
@@ -249,7 +284,9 @@ class Acces:
         self._setup: dict[str, dict] = {}
         self._totp_attente: dict[str, tuple[float, str]] = {}
         self._codes_utilises: dict[str, float] = {}
-        self._echecs: dict[str, list[float]] = {}
+        self._frein = Frein()
+        self._retours: dict[str, tuple] = {}    # référence -> motif d'un retour OIDC refusé (5 min, une lecture)
+        self._ad_lus: dict[str, dict] = {}      # compte AD -> dernière lecture de l'annuaire
         self._verrou = threading.Lock()
         self._fournis: frozenset = frozenset()
         self._meta: dict = {}
@@ -327,6 +364,21 @@ class Acces:
 
     def besoin_enrolement(self) -> bool:
         return not self.admins_locaux()
+
+    def noter_retour(self, cle: str, params: dict | None = None) -> str:
+        """Motif d'un retour OIDC refusé : la page reçoit une référence, jamais le texte (un lien forgé n'affiche rien)."""
+        ref, t = secrets.token_urlsafe(12), time.time()
+        with self._verrou:
+            self._retours = {k: v for k, v in self._retours.items() if t - v[0] < 300}
+            while len(self._retours) >= 200:
+                self._retours.pop(next(iter(self._retours)))
+            self._retours[ref] = (t, cle, params or {})
+        return ref
+
+    def lire_retour(self, ref: str) -> tuple[str, dict] | None:
+        with self._verrou:
+            v = self._retours.pop(ref, None)
+        return v[1:] if v and time.time() - v[0] < 300 else None
 
     def code_enrolement(self, nouveau: bool = False) -> str:
         code = self.lire_secret("enroll-code")
@@ -453,8 +505,8 @@ class Acces:
 
     def regles(self) -> dict:
         """Règles de session et de mot de passe en vigueur (onglet « Sessions et mots de passe », lecture seule)."""
-        return {"inactivite": INACTIVITE, "duree_max": DUREE_MAX, "mdp_min": MDP_MIN, "mdp_max": MDP_MAX,
-                "hachage": "scrypt (N=2^15, r=8, p=1)", "essais_max": ESSAIS_MAX, "essais_fenetre": ESSAIS_FENETRE,
+        return {"inactivite": INACTIVITE, "duree_max": DUREE_MAX, "ad_relire": AD_RELIRE, "mdp_min": MDP_MIN, "mdp_max": MDP_MAX,
+                "duree_oidc": SESSION_OIDC, "hachage": "scrypt (N=2^{}, r={}, p={})".format(*SCRYPT), "essais_max": ESSAIS_MAX, "essais_fenetre": ESSAIS_FENETRE,
                 "identifiant": NOM_LOCAL.pattern}
 
     def fermer_sessions(self) -> int:
@@ -637,18 +689,36 @@ class Acces:
             self.garde.approuver("connexions ad", preuve)        # même réglage enregistré de nouveau pour l'approuver
 
     # ----------------------------------------------------------------------------------------- anti-force brute
-    def freiner(self, ip: str) -> None:
-        with self._verrou:
-            now = time.time()
-            lst = [t for t in self._echecs.get(ip, []) if now - t < ESSAIS_FENETRE]
-            self._echecs[ip] = lst
-            if len(lst) >= ESSAIS_MAX:
-                raise Refus(429, "auth.trop_essais")
+    @contextlib.contextmanager
+    def essai(self, ip: str, compte: str = "", **k):
+        """`with acc.essai(ip, compte) as e:` autour de la vérification d'un secret : compté avant le calcul, rendu à la sortie
+        sauf après `acc.echec(…, essai=e)`. `session=True` : geste d'une personne déjà entrée. Trop d'échecs : 429."""
+        e = self._frein.reserver(ip, compte, **k)
+        try:
+            yield e
+        finally:
+            if not e.rate:
+                self._frein.rendre(e)
 
-    def echec(self, ip: str, qui: str = "", methode: str = "local", motif: str = "") -> None:
-        with self._verrou:
-            self._echecs.setdefault(ip, []).append(time.time())
+    def freiner(self, ip: str) -> None:
+        """429 si cette adresse a déjà trop d'échecs. Préférer `essai` : ici l'essai en cours n'est pas encore compté."""
+        self._frein.rendre(self._frein.reserver(ip))
+
+    def echec(self, ip: str, qui: str = "", methode: str = "local", motif: str = "", essai: Essai | None = None) -> None:
+        (essai or self._frein.reserver_force(ip)).rate = True
         self.audit.ecrire(qui or "?", methode, "auth.refus", qui, {"motif": motif} if motif else None, "echec", ip)
+
+    def connu_cookie(self, utilisateur: str) -> str:
+        """Valeur du cookie « navigateur déjà connecté à ce compte » ; elle ne dit pas lequel."""
+        n = secrets.token_urlsafe(12)
+        return f"{n}.{self._connu_sceau(n, utilisateur)}"
+
+    def _connu_sceau(self, n: str, utilisateur: str) -> str:
+        return hmac.new(self.cle_session, f"connu:{n}:{utilisateur.casefold()}".encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
+
+    def connu(self, valeur: str | None, utilisateur: str) -> str:
+        n, _, sceau = (valeur or "").partition(".")
+        return n if n and len(n) <= 64 and _meme(sceau, self._connu_sceau(n, utilisateur)) else ""
 
     # ----------------------------------------------------------------------------------------- session
     def generation(self) -> int:
@@ -669,7 +739,7 @@ class Acces:
         if not jeton or "." not in jeton:
             return None
         brut, sig = jeton.rsplit(".", 1)
-        if not hmac.compare_digest(sig, hmac.new(self.cle_session, brut.encode(), hashlib.sha256).hexdigest()):
+        if not _meme(sig, hmac.new(self.cle_session, brut.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()):
             return None
         try:
             return json.loads(base64.urlsafe_b64decode(brut + "=" * (-len(brut) % 4)))
@@ -688,10 +758,11 @@ class Acces:
         return self._signer(charge)
 
     def _marque_mdp(self, u: str) -> str | None:
-        """Marque du mot de passe d'un compte local dans sa session : mot de passe changé (page, import, restauration,
-        reset-admin), sessions d'avant fermées. HMAC sous la clé des sessions : l'empreinte ne sort jamais."""
-        r = self.stock.lire("SELECT hash FROM socle_comptes WHERE utilisateur=?", (u,))
-        return hmac.new(self.cle_session, b"mdp:" + str(r[0]["hash"]).encode(), hashlib.sha256).hexdigest()[:24] if r else None
+        """Marque du mot de passe et de la clé TOTP d'un compte local dans sa session : l'un des deux changé (page, import,
+        restauration, reset-admin), sessions d'avant fermées. HMAC sous la clé des sessions : rien n'en sort."""
+        r = self.stock.lire("SELECT hash, totp_secret FROM socle_comptes WHERE utilisateur=?", (u,))
+        return hmac.new(self.cle_session, f'mdp:{r[0]["hash"]}:{r[0]["totp_secret"] or ""}'.encode(),
+                        hashlib.sha256).hexdigest()[:24] if r else None
 
     def fermer_session(self, cookies) -> None:
         """Déconnexion : cette session est refusée ensuite, même par un cookie recopié (gardé jusqu'à sa durée maximale)."""
@@ -747,7 +818,7 @@ class Acces:
         if auth[:7].lower() == "bearer ":
             return self._par_jeton(auth[7:].strip()), None
         cle = self.appli.cle_passerelle
-        if cle and hmac.compare_digest(entetes.get(f"x-{self.nom}-cle", ""), cle):
+        if cle and _meme(entetes.get(f"x-{self.nom}-cle", ""), cle):
             qui = entetes.get("remote-user") or entetes.get("remote-email") or "passerelle"
             return Identite(qui, "admin", "passerelle"), None
         p = self._lire_jeton(cookies.get(self.appli.cookie))
@@ -765,10 +836,12 @@ class Acces:
                 role = None
         elif m == "oidc":
             cfg = self.oidc_cfg()
-            role = role_oidc(p.get("g", []), cfg) if cfg["actif"] else None
+            role = role_oidc(p.get("g", []), cfg) if cfg["actif"] and now - p.get("iat", 0) <= SESSION_OIDC else None
         elif m == "ad":
             cfg = self.ad_cfg()
-            role = role_des_groupes(p.get("g", []), cfg) if cfg["actif"] else None
+            if cfg["actif"]:
+                p["g"] = self._ad_groupes_a_jour(cfg, p["u"], p.get("g", []), p.get("iat", 0))
+                role = role_ad(p["g"], cfg)
         if not role:
             return None, None
         nouveau = None
@@ -880,13 +953,17 @@ class Acces:
         if not self.stock.ecrire("UPDATE socle_comptes SET totp_secret=NULL, totp_etat='pending' WHERE utilisateur=?", (u,)):
             raise Refus(404, "compte.inconnu")
 
-    def supprimer_local(self, u: str) -> None:
+    def supprimer_local(self, u: str, jetons: bool = False) -> list[dict]:
+        """`jetons` : révoque aussi les jetons d'API que ce compte a créés. Rend ceux qui étaient à lui."""
         if not self.stock.lire("SELECT 1 FROM socle_comptes WHERE utilisateur=?", (u,)):
             raise Refus(404, "compte.inconnu")
         if self.admins_locaux() == [u]:
             raise Refus(409, "compte.dernier_admin")
         self._garder_un_approuve(u)
-        self.stock.ecrire("DELETE FROM socle_comptes WHERE utilisateur=?", (u,))
+        siens = [j for j in self.lister_jetons() if j["cree_par"] == u]
+        self.stock.transaction([("DELETE FROM socle_comptes WHERE utilisateur=?", (u,))]
+                               + [("DELETE FROM socle_jetons WHERE id=?", (j["id"],)) for j in siens if jetons])
+        return siens
 
     def _totp_ok(self, secret: str | None, code: str, cle: str) -> bool:
         code = (code or "").strip().replace(" ", "")
@@ -923,26 +1000,31 @@ class Acces:
         self.audit.ecrire(u, "local", "auth.login", u, None, "ok", ip)
         return Identite(u, r[0]["role"], "local")
 
-    def connexion(self, utilisateur: str, mdp: str, code_totp: str, ip: str) -> Identite | dict:
-        """Compte local si le nom en est un, sinon Active Directory (si activé).
+    def connexion(self, utilisateur: str, mdp: str, code_totp: str, ip: str, connu: str | None = None) -> Identite | dict:
+        """Compte local si le nom en est un, sinon Active Directory (si activé). `connu` : cookie du navigateur (connu_cookie).
         -> Identite (session ouverte) ou {"etape": "totp" | "totp_enrolement", "ticket", …} (deuxième écran)."""
-        self.freiner(ip)
         utilisateur = (utilisateur or "").strip()
+        with self.essai(ip, utilisateur, connu=self.connu(connu, utilisateur)) as e:
+            return self._connexion(utilisateur, mdp, code_totp, ip, e)
+
+    def _connexion(self, utilisateur: str, mdp: str, code_totp: str, ip: str, e: Essai) -> Identite | dict:
         if not utilisateur or not mdp or len(utilisateur) > 256 or len(mdp) > 1024:
-            self.echec(ip, utilisateur, motif="vide")
+            self.echec(ip, utilisateur, motif="vide", essai=e)
             raise Refus(401, "auth.refus")
         r = self.stock.lire("SELECT hash, totp_secret, totp_etat FROM socle_comptes WHERE utilisateur=?", (utilisateur,))
         if r:
             c = r[0]
             if not verifier_mdp(mdp, c["hash"]):
-                self.echec(ip, utilisateur, motif="mot de passe")
+                self.echec(ip, utilisateur, motif="mot de passe", essai=e)
                 raise Refus(401, "auth.refus")
             exiger(self.garde, "comptes", utilisateur)
+            self._rehacher(utilisateur, mdp, c["hash"])
             if c["totp_etat"] == "on":
                 if not code_totp:
                     return {"etape": "totp", "ticket": self._ticket(u=utilisateur, ip=ip, mode="code")}
+                self._frein.compter_code(e, utilisateur)
                 if not self._totp_ok(c["totp_secret"], code_totp, utilisateur):
-                    self.echec(ip, utilisateur, motif="totp")
+                    self.echec(ip, utilisateur, motif="totp", essai=e)
                     raise Refus(401, "auth.totp_faux")
             elif c["totp_etat"] in TOTP_A_FAIRE:
                 sec, libre = totp_nouveau(), c["totp_etat"] == "choix"
@@ -952,30 +1034,47 @@ class Acces:
             return self._ouvrir_local(utilisateur, ip)
         cfg = self.ad_cfg()
         if not (cfg["actif"] and cfg["serveurs"]):
-            self.echec(ip, utilisateur, motif="inconnu")
+            mdp_factice(mdp)
+            self.echec(ip, utilisateur, motif="inconnu", essai=e)
             raise Refus(401, "auth.refus")
         exiger(self.garde, "connexions", "ad")
         try:
             nom, groupes = self.ad_authentifier(cfg, utilisateur, mdp)
-        except Refus as e:
-            if e.code == 401:
-                self.echec(ip, utilisateur, "ad", e.cle)
+        except Refus as x:
+            if x.code == 401:
+                self.echec(ip, utilisateur, "ad", x.cle, essai=e)
             raise
-        role = role_des_groupes(groupes, cfg)
+        role = role_ad(groupes, cfg)
         if not role:
             self.audit.ecrire(nom, "ad", "auth.refus", nom, {"motif": "groupe"}, "echec", ip)
             raise Refus(403, "auth.ad_groupe", nom=self.nom,
                         groupes=", ".join(cfg["groupes_admin"] + cfg["groupes_operateur"] + cfg["groupes_lecture"]))
+        self._ad_noter(cfg, nom, groupes)
         self.audit.ecrire(nom, "ad", "auth.login", nom, {"role": role}, "ok", ip)
         return Identite(nom, role, "ad", groupes)
 
-    def connexion_totp(self, ticket: str, code: str, ip: str, sans: bool = False) -> Identite:
+    def _rehacher(self, u: str, mdp: str, ancien: str) -> None:
+        """Empreinte d'un coût d'avant : refaite au coût actuel, le mot de passe venant d'être vérifié."""
+        if ancien.startswith("scrypt${}${}${}$".format(*SCRYPT)):
+            return
+        try:
+            with self._prouver(f"comptes {u}", {"utilisateur": u, "secret": mdp}):
+                self.stock.ecrire("UPDATE socle_comptes SET hash=? WHERE utilisateur=? AND hash=?", (hacher(mdp), u, ancien))
+        except Exception:                                       # noqa: BLE001 : jamais une connexion refusée pour cela
+            log.exception("empreinte du mot de passe de %s non refaite", u)
+
+    def connexion_totp(self, ticket: str, code: str, ip: str, sans: bool = False, connu: str | None = None) -> Identite:
         """`sans` : « continuer sans », seulement quand l'assistant a été quitté avant ce choix (état « choix »)."""
-        self.freiner(ip)
         with self._verrou:
             t = self._tickets.get(ticket or "")
         if not t or t["exp"] < time.time():
+            self.freiner(ip)
             raise Refus(401, "auth.ticket")
+        with self.essai(ip, t["u"], connu=self.connu(connu, t["u"])) as e:
+            self._frein.compter_code(e, t["u"])
+            return self._connexion_totp(ticket, t, code, ip, sans, e)
+
+    def _connexion_totp(self, ticket: str, t: dict, code: str, ip: str, sans: bool, e: Essai) -> Identite:
         u = t["u"]
         exiger(self.garde, "comptes", u)
         if sans:
@@ -986,7 +1085,7 @@ class Acces:
             self.audit.ecrire(u, "local", "account.totp_sans", u, None, "ok", ip)
         elif t["mode"] == "enrolement":
             if not self._totp_ok(t["secret"], code, u + ":enrolement"):
-                self.echec(ip, u, motif="totp")
+                self.echec(ip, u, motif="totp", essai=e)
                 raise Refus(401, "auth.totp_faux")
             # un seul enrôlement gagne : un ticket ouvert avant ne remplace pas la clé que l'utilisateur vient de poser
             if not self.stock.ecrire("UPDATE socle_comptes SET totp_secret=?, totp_etat='on' WHERE utilisateur=? "
@@ -996,7 +1095,7 @@ class Acces:
         else:
             r = self.stock.lire("SELECT totp_secret FROM socle_comptes WHERE utilisateur=? AND totp_etat='on'", (u,))
             if not r or not self._totp_ok(r[0]["totp_secret"], code, u):
-                self.echec(ip, u, motif="totp")
+                self.echec(ip, u, motif="totp", essai=e)
                 raise Refus(401, "auth.totp_faux")
         with self._verrou:
             self._tickets.pop(ticket, None)
@@ -1022,53 +1121,58 @@ class Acces:
             raise Refus(404, "compte.inconnu")
         return r[0]
 
+    @contextlib.contextmanager
+    def _mdp_redemande(self, ident: Identite, mdp, ip: str):
+        """`with … as (compte, essai)` : mot de passe du compte local redemandé ; une session ouverte ne suffit pas."""
+        with self.essai(ip, ident.utilisateur, session=True) as e:
+            c = self._local(ident)
+            if not isinstance(mdp, str) or not 0 < len(mdp) <= MDP_MAX or not verifier_mdp(mdp, c["hash"]):
+                self.echec(ip, ident.utilisateur, motif="mot de passe actuel", essai=e)
+                raise Refus(401, "compte.mdp_actuel")
+            yield c, e
+
     def changer_mdp(self, ident: Identite, actuel, nouveau, confirmation, ip: str) -> None:
-        self.freiner(ip)
-        c = self._local(ident)
-        if not isinstance(actuel, str) or not verifier_mdp(actuel, c["hash"]):
-            self.echec(ip, ident.utilisateur, motif="mot de passe actuel")
-            raise Refus(401, "compte.mdp_actuel")
-        self._valider(ident.utilisateur, nouveau, confirmation)
-        with self._prouver(f"comptes {ident.utilisateur}", {"utilisateur": ident.utilisateur, "secret": actuel}):
-            self.stock.ecrire("UPDATE socle_comptes SET hash=?, origine='web' WHERE utilisateur=?",
-                              (hacher(nouveau), ident.utilisateur))
+        with self._mdp_redemande(ident, actuel, ip) as (c, _):
+            self._valider(ident.utilisateur, nouveau, confirmation)
+            with self._prouver(f"comptes {ident.utilisateur}", {"utilisateur": ident.utilisateur, "secret": actuel}):
+                self.stock.ecrire("UPDATE socle_comptes SET hash=?, origine='web' WHERE utilisateur=?",
+                                  (hacher(nouveau), ident.utilisateur))
         self._mdp_change(ident.utilisateur, nouveau, c["role"])
 
-    def totp_debut(self, ident: Identite) -> dict:
+    def totp_debut(self, ident: Identite, mdp, ip: str) -> dict:
         self.exiger("totp")
-        c = self._local(ident)
-        if c["totp_etat"] == "on":
+        if self._local(ident)["totp_etat"] == "on":
             raise Refus(409, "totp.deja")
-        sec = totp_nouveau()
-        with self._verrou:
-            self._totp_attente[ident.utilisateur] = (time.time() + 900, sec)
+        with self._mdp_redemande(ident, mdp, ip):
+            sec = totp_nouveau()
+            with self._verrou:
+                self._totp_attente[ident.utilisateur] = (time.time() + 900, sec)
         return self._bloc_totp(sec, ident.utilisateur)
 
-    def totp_activer(self, ident: Identite, code: str, ip: str) -> None:
-        self.freiner(ip)
-        self._local(ident)
-        with self._verrou:
-            a = self._totp_attente.get(ident.utilisateur)
-        if not a or a[0] < time.time():
-            raise Refus(400, "enrol.expire")
-        if not self._totp_ok(a[1], code, ident.utilisateur + ":activation"):
-            self.echec(ip, ident.utilisateur, motif="totp")
-            raise Refus(401, "auth.totp_faux")
-        self.stock.ecrire("UPDATE socle_comptes SET totp_secret=?, totp_etat='on' WHERE utilisateur=?",
-                          (a[1], ident.utilisateur))
-        with self._verrou:
-            self._totp_attente.pop(ident.utilisateur, None)
+    def totp_activer(self, ident: Identite, code: str, mdp, ip: str) -> None:
+        """Les sessions ouvertes du compte sont fermées (marque de la session) : la route repose le cookie de celle-ci."""
+        with self._mdp_redemande(ident, mdp, ip) as (_, e):
+            with self._verrou:
+                a = self._totp_attente.get(ident.utilisateur)
+            if not a or a[0] < time.time():
+                raise Refus(400, "enrol.expire")
+            if not self._totp_ok(a[1], code, ident.utilisateur + ":activation"):
+                self.echec(ip, ident.utilisateur, motif="totp", essai=e)
+                raise Refus(401, "auth.totp_faux")
+            self.stock.ecrire("UPDATE socle_comptes SET totp_secret=?, totp_etat='on' WHERE utilisateur=?",
+                              (a[1], ident.utilisateur))
+            with self._verrou:
+                self._totp_attente.pop(ident.utilisateur, None)
 
-    def totp_desactiver(self, ident: Identite, code: str, ip: str) -> None:
-        self.freiner(ip)
-        c = self._local(ident)
-        if c["totp_etat"] != "on":
+    def totp_desactiver(self, ident: Identite, code: str, mdp, ip: str) -> None:
+        if self._local(ident)["totp_etat"] != "on":
             raise Refus(409, "totp.absente")
-        if not self._totp_ok(c["totp_secret"], code, ident.utilisateur):
-            self.echec(ip, ident.utilisateur, motif="totp")
-            raise Refus(401, "auth.totp_faux")
-        self.stock.ecrire("UPDATE socle_comptes SET totp_secret=NULL, totp_etat='off' WHERE utilisateur=?",
-                          (ident.utilisateur,))
+        with self._mdp_redemande(ident, mdp, ip) as (c, e):
+            if not self._totp_ok(c["totp_secret"], code, ident.utilisateur):
+                self.echec(ip, ident.utilisateur, motif="totp", essai=e)
+                raise Refus(401, "auth.totp_faux")
+            self.stock.ecrire("UPDATE socle_comptes SET totp_secret=NULL, totp_etat='off' WHERE utilisateur=?",
+                              (ident.utilisateur,))
 
     # ----------------------------------------------------------------------------------------- assistant
     def setup_status(self) -> dict:
@@ -1092,15 +1196,15 @@ class Acces:
         return d
 
     def setup_start(self, code: str, ip: str) -> dict:
-        self.freiner(ip)
-        if not self.besoin_enrolement():
-            raise Refus(409, "enrol.deja_fait")
-        exiger(self.garde, "enrolement", "code")
-        attendu = self.code_enrolement().replace("-", "")
-        recu = re.sub(r"[\s-]", "", code or "").upper()
-        if not hmac.compare_digest(attendu, recu):
-            self.echec(ip, "", "setup", "code de premier accès")
-            raise Refus(401, "enrol.code_faux", ou=self.appli.ou_code)
+        with self.essai(ip) as e:
+            if not self.besoin_enrolement():
+                raise Refus(409, "enrol.deja_fait")
+            exiger(self.garde, "enrolement", "code")
+            attendu = self.code_enrolement().replace("-", "")
+            recu = re.sub(r"[\s-]", "", code or "").upper()
+            if not _meme(attendu, recu):
+                self.echec(ip, "", "setup", "code de premier accès", essai=e)
+                raise Refus(401, "enrol.code_faux", ou=self.appli.ou_code)
         s = secrets.token_urlsafe(24)
         with self._verrou:
             now = time.time()
@@ -1130,7 +1234,6 @@ class Acces:
         return self._bloc_totp(sec, u)
 
     def setup_totp(self, s: str, code: str, ip: str, sans: bool = False) -> None:
-        self.freiner(ip)
         d = self._session_setup(s)
         if not d.get("u") or not d.get("secret"):
             raise Refus(400, "enrol.expire")
@@ -1139,9 +1242,10 @@ class Acces:
             d["secret"] = None
             self.audit.ecrire(d["u"], "setup", "account.totp_sans", d["u"], None, "ok", ip)
             return
-        if not self._totp_ok(d["secret"], code, d["u"] + ":setup"):
-            self.echec(ip, d["u"], "setup", "totp")
-            raise Refus(401, "auth.totp_faux")
+        with self.essai(ip) as e:
+            if not self._totp_ok(d["secret"], code, d["u"] + ":setup"):
+                self.echec(ip, d["u"], "setup", "totp", essai=e)
+                raise Refus(401, "auth.totp_faux")
         self.stock.ecrire("UPDATE socle_comptes SET totp_secret=?, totp_etat='on' WHERE utilisateur=?", (d["secret"], d["u"]))
         d["secret"] = None
         self.audit.ecrire(d["u"], "setup", "account.totp_enable", d["u"], None, "ok", ip)
@@ -1192,11 +1296,8 @@ class Acces:
         except LDAPException as e:
             raise Refus(503, "acces.ad_injoignable", e=str(e))
 
-    def ad_authentifier(self, cfg: dict, utilisateur: str, mdp: str) -> tuple[str, list[str]]:
-        from ldap3 import SUBTREE
-        from ldap3.utils.conv import escape_filter_chars
-        if not mdp:
-            raise Refus(401, "auth.refus")       # une liaison sans mot de passe « réussit » (anonyme)
+    def _ad_service(self, cfg: dict):
+        """(serveurs, connexion du compte de liaison) ; 503 s'il est refusé."""
         liaison = self.lire_secret("ad-liaison")
         if not liaison:
             raise Refus(503, "acces.ad_mdp")
@@ -1204,32 +1305,117 @@ class Acces:
         svc = self._ad_lier(cfg, pool, cfg["compte_liaison"], liaison)
         if svc is None:
             raise Refus(503, "acces.ad_liaison")
+        return pool, svc
+
+    @staticmethod
+    def _ad_compte(svc, cfg: dict, attr: str, nom: str) -> tuple[str, str] | None:
+        """(DN, sAMAccountName) du seul compte actif et non expiré de ce nom."""
+        from ldap3 import SUBTREE
+        from ldap3.utils.conv import escape_filter_chars
+        maintenant = int((time.time() + 11644473600) * 10 ** 7)           # date de Windows : 100 ns depuis 1601
+        svc.search(cfg["base_dn"], f"(&(objectClass=user)(objectCategory=person)({attr}={escape_filter_chars(nom)})"
+                                   f"(!(userAccountControl:1.2.840.113556.1.4.803:=2))"
+                                   f"(|(!(accountExpires=*))(accountExpires=0)(accountExpires>={maintenant})))",
+                   SUBTREE, attributes=["sAMAccountName", "distinguishedName"], size_limit=2)
+        t = [e for e in svc.entries if e.entry_dn]
+        return (t[0].entry_dn, str((t[0].entry_attributes_as_dict.get("sAMAccountName") or [nom])[0])) if len(t) == 1 else None
+
+    @staticmethod
+    def _ad_groupes(svc, cfg: dict, dn: str) -> tuple[list[str], list[str]]:
+        """Groupes du compte, imbriqués compris -> (entrées du réglage reconnues, noms à afficher). Le `cn` ne compte jamais : il
+        n'est unique que dans son unité d'organisation. Un réglage est un SID, un DN, ou un nom de groupe (sAMAccountName) qui
+        désigne un seul SID de l'annuaire."""
+        from ldap3 import SUBTREE
+        from ldap3.utils.conv import escape_filter_chars
+
+        def lire(filtre: str) -> list[tuple[str, str, str]]:
+            svc.search(cfg["base_dn"], filtre, SUBTREE, attributes=["objectSid", "sAMAccountName"])
+            return [(sid_texte((e.entry_raw_attributes.get("objectSid") or [b""])[0]), e.entry_dn,
+                     str((e.entry_attributes_as_dict.get("sAMAccountName") or [""])[0])) for e in svc.entries if e.entry_dn]
+        siens = lire(f"(&(objectClass=group)(member:1.2.840.113556.1.4.1941:={escape_filter_chars(dn)}))")
+        sids, dns = {s for s, _, _ in siens if s}, {_dn(d) for _, d, _ in siens}
+        noms = {_norme(n) for _, _, n in siens if n}
+        reconnus = []
+        for g in dict.fromkeys(x for _, k in _GROUPES for x in cfg.get(k, [])):
+            if _SID.match(g):
+                ok = g.upper() in sids
+            elif "=" in g:
+                ok = _dn(g) in dns
+            else:
+                ok = False
+                if _norme(g) in noms:
+                    designes = {s for s, _, _ in lire(f"(&(objectClass=group)(sAMAccountName={escape_filter_chars(g)}))")}
+                    ok = len(designes) == 1 and designes <= sids
+                    if not ok:
+                        log.warning("groupe AD %r : %s groupes de ce nom dans l'annuaire, non reconnu (saisir son SID)", g, len(designes))
+            if ok:
+                reconnus.append(g)
+        return reconnus, sorted(n for _, _, n in siens if n)
+
+    def _ad_verifier(self, cfg: dict, utilisateur: str, mdp: str) -> tuple[str, list[str], list[str]]:
+        """-> (compte, entrées du réglage reconnues, noms de tous ses groupes) ; 401 si refusé."""
+        if not mdp:
+            raise Refus(401, "auth.refus")       # une liaison sans mot de passe « réussit » (anonyme)
+        pool, svc = self._ad_service(cfg)
         try:
             nom = utilisateur.split("\\", 1)[-1]
             attr = "userPrincipalName" if "@" in nom and cfg["attribut_utilisateur"] == "sAMAccountName" \
                 else cfg["attribut_utilisateur"]
-            filtre = (f"(&(objectClass=user)(objectCategory=person)({attr}={escape_filter_chars(nom)})"
-                      f"(!(userAccountControl:1.2.840.113556.1.4.803:=2)))")
-            svc.search(cfg["base_dn"], filtre, SUBTREE, attributes=["sAMAccountName", "distinguishedName"], size_limit=2)
-            trouves = [e for e in svc.entries if e.entry_dn]
-            if len(trouves) != 1:
+            compte = self._ad_compte(svc, cfg, attr, nom)
+            if compte is None:
                 raise Refus(401, "auth.refus")
-            dn = trouves[0].entry_dn
-            sam = (trouves[0].entry_attributes_as_dict.get("sAMAccountName") or [nom])[0]
-            moi = self._ad_lier(cfg, pool, dn, mdp)
+            moi = self._ad_lier(cfg, pool, compte[0], mdp)
             if moi is None:
                 raise Refus(401, "auth.refus")
             moi.unbind()
-            svc.search(cfg["base_dn"], f"(&(objectClass=group)(member:1.2.840.113556.1.4.1941:={escape_filter_chars(dn)}))",
-                       SUBTREE, attributes=["cn", "sAMAccountName"])
-            groupes = set()
-            for e in svc.entries:
-                for a in ("cn", "sAMAccountName"):
-                    for v in e.entry_attributes_as_dict.get(a) or []:
-                        groupes.add(str(v))
-            return str(sam).lower(), sorted(groupes)
+            return compte[1].lower(), *self._ad_groupes(svc, cfg, compte[0])
         finally:
             svc.unbind()
+
+    def ad_authentifier(self, cfg: dict, utilisateur: str, mdp: str) -> tuple[str, list[str]]:
+        """-> (compte, groupes du réglage auxquels il appartient)."""
+        nom, reconnus, _ = self._ad_verifier(cfg, utilisateur, mdp)
+        return nom, reconnus
+
+    def ad_relire(self, cfg: dict, nom: str) -> list[str] | None:
+        """Groupes actuels d'un compte déjà entré, sans son mot de passe ; None : supprimé, désactivé ou expiré."""
+        _, svc = self._ad_service(cfg)
+        try:
+            compte = self._ad_compte(svc, cfg, "sAMAccountName", nom)
+            return self._ad_groupes(svc, cfg, compte[0])[0] if compte else None
+        finally:
+            svc.unbind()
+
+    @staticmethod
+    def _ad_reglage(cfg: dict) -> str:
+        return hashlib.sha256(json.dumps(cfg, sort_keys=True, default=str).encode()).hexdigest()
+
+    def _ad_noter(self, cfg: dict, nom: str, groupes: list[str] | None) -> None:
+        with self._verrou:
+            t = time.time()
+            if len(self._ad_lus) > 1000:
+                self._ad_lus = {k: v for k, v in self._ad_lus.items() if t - v["lu"] < AD_GRACE}
+            self._ad_lus[nom] = {"lu": t, "essai": t, "groupes": groupes, "reglage": self._ad_reglage(cfg)}
+
+    def _ad_groupes_a_jour(self, cfg: dict, nom: str, session: list[str], ouverte: float) -> list[str]:
+        """Groupes d'une session AD : annuaire relu toutes les AD_RELIRE secondes, et dès que le réglage change. Annuaire
+        injoignable : dernière lecture gardée AD_GRACE secondes, puis session fermée."""
+        t, reglage = time.time(), self._ad_reglage(cfg)
+        with self._verrou:
+            v = self._ad_lus.setdefault(nom, {"lu": ouverte, "essai": 0, "groupes": session, "reglage": ""})
+            du = t - v["lu"] >= AD_RELIRE or v["reglage"] != reglage
+            if du and t - v["essai"] >= 60 or v["reglage"] != reglage and v.get("essaye") != reglage:
+                v["essai"], v["essaye"] = t, reglage       # une seule requête relit, les autres gardent l'ancienne lecture
+            else:
+                du = False
+        if du:
+            try:
+                self._ad_noter(cfg, nom, self.ad_relire(cfg, nom))
+            except Exception as e:                            # noqa: BLE001 : annuaire injoignable, liaison refusée
+                log.warning("groupes AD de %s non relus : %s", nom, e)
+        with self._verrou:
+            v = self._ad_lus.get(nom) or v
+            return list(v["groupes"] or []) if t - v["lu"] < AD_GRACE else []
 
     def ad_tester(self, utilisateur: str | None, mdp: str | None) -> dict:
         self.exiger("ad")
@@ -1248,8 +1434,8 @@ class Acces:
         svc.unbind()
         sortie = {"ok": True, "serveur": serveur, "liaison": cfg["compte_liaison"], "ms": round((time.time() - t0) * 1000)}
         if utilisateur:
-            nom, groupes = self.ad_authentifier(cfg, utilisateur, mdp or "")
-            sortie.update({"utilisateur": nom, "groupes": groupes, "role": role_des_groupes(groupes, cfg)})
+            nom, reconnus, groupes = self._ad_verifier(cfg, utilisateur, mdp or "")
+            sortie.update({"utilisateur": nom, "groupes": groupes, "reconnus": reconnus, "role": role_ad(reconnus, cfg)})
         return sortie
 
     # ----------------------------------------------------------------------------------------- OIDC standard
@@ -1685,7 +1871,11 @@ class Acces:
             raise Refus(401, "auth.reauth_oidc")
         if m not in ("local", "ad"):
             raise Refus(403, "auth.humain_requis")
-        self.freiner(ip)
+        with self.essai(ip, ident.utilisateur, session=True) as e:
+            return self._reauth_secret(ident, valeur, ip, mdp_exige, e)
+
+    def _reauth_secret(self, ident: Identite, valeur, ip: str, mdp_exige: bool, e: Essai) -> dict | None:
+        m = ident.methode
         v = valeur if isinstance(valeur, str) and len(valeur) <= 1024 else ""
         if v:
             exiger(self.garde, *(("comptes", ident.utilisateur) if m == "local" else ("connexions", "ad")))
@@ -1701,11 +1891,11 @@ class Acces:
                 nom, _ = self.ad_authentifier(self.ad_cfg(), ident.utilisateur, v)
                 if nom == ident.utilisateur.lower():
                     return {"utilisateur": ident.utilisateur, "secret": v, "source": "ad"}
-            except Refus as e:
-                if e.code != 401:
+            except Refus as x:
+                if x.code != 401:
                     raise
         if v:
-            self.echec(ip, ident.utilisateur, m, "reauth")
+            self.echec(ip, ident.utilisateur, m, "reauth", essai=e)
         raise Refus(401, "auth.reauth_mdp" if mdp_exige and m == "local" else "auth.reauth")
 
     def oidc_deconnexion(self, base: str, id_token: str | None = None) -> str:

@@ -49,7 +49,7 @@
     "x-aide-en": "The first sign-in shows a QR code to register in an authenticator app."}}},
   "options": {"type": "object", "additionalProperties": {"type": "string"}, "properties": {}},
   "secrets": {"type": "object", "additionalProperties": false, "required": ["kdf", "cipher", "salt", "nonce", "ct"], "properties": {
-   "kdf": {"const": "scrypt-n15-r8-p1"}, "cipher": {"const": "AES-256-GCM"},
+   "kdf": {"enum": ["scrypt-n15-r8-p3", "scrypt-n15-r8-p1"]}, "cipher": {"const": "AES-256-GCM"},
    "salt": {"type": "string"}, "nonce": {"type": "string"}, "ct": {"type": "string"}}}
  }
 }

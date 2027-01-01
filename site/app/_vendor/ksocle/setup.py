@@ -28,7 +28,8 @@ import tempfile
 
 TAILLE_MAX = 4 << 20                      # même borne que la page et les fichiers « <appli>-config »
 TYPES = ('vfat', 'iso9660')               # clé USB, CD : pas de système de fichiers à droits ni à journal
-HASH_RE = re.compile(r'scrypt\$15\$8\$1\$[A-Za-z0-9+/]{22}==\$[A-Za-z0-9+/]{43}=')
+KDF = {'scrypt-n15-r8-p3': 3, 'scrypt-n15-r8-p1': 1}       # p=1 : fichier écrit par une page d'avant
+HASH_RE = re.compile(r'scrypt\$15\$8\$[13]\$[A-Za-z0-9+/]{22}==\$[A-Za-z0-9+/]{43}=')
 _LABEL = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
 _NOM = re.compile(rf'{_LABEL}(?:\.{_LABEL})*')
 _FUSEAU = re.compile(r'[A-Za-z0-9_+-]{1,32}(/[A-Za-z0-9_+-]{1,32}){0,2}')
@@ -240,7 +241,7 @@ def valider(doc: dict, app: str, plus: tuple | list = ()) -> dict:
             non(f'meta.{str(k)[:60]}', 'champ inconnu', 'unknown field')
     sec = doc.get('secrets')
     if sec is not None and (set(sec) != {'kdf', 'cipher', 'salt', 'nonce', 'ct'} or not all(isinstance(x, str) for x in sec.values())
-                            or sec['kdf'] != 'scrypt-n15-r8-p1' or sec['cipher'] != 'AES-256-GCM'):
+                            or sec['kdf'] not in KDF or sec['cipher'] != 'AES-256-GCM'):
         non('secrets', 'section chiffrée attendue', 'encrypted section expected')
     if e:
         raise SetupErreur(e)
@@ -324,7 +325,7 @@ def dechiffrer(sec: dict | None, phrase: str | None, fmt: str) -> dict:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     try:
         sel, nonce, ct = (base64.b64decode(sec[k], validate=True) for k in ('salt', 'nonce', 'ct'))
-        cle = hashlib.scrypt(phrase.encode(), salt=sel, n=2 ** 15, r=8, p=1, maxmem=64 << 20, dklen=32)
+        cle = hashlib.scrypt(phrase.encode(), salt=sel, n=2 ** 15, r=8, p=KDF[sec['kdf']], maxmem=64 << 20, dklen=32)
         d = json.loads(AESGCM(cle).decrypt(nonce, ct, f'{fmt}-file-1'.encode()))
         if not isinstance(d, dict):
             raise ValueError

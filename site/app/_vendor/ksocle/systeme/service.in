@@ -35,8 +35,9 @@ Environment=PYTHONUNBUFFERED=1
 Environment=HOME=/run/@APPLI@
 Environment=TMPDIR=/run/@APPLI@
 WorkingDirectory=/usr/lib/@APPLI@
-# un seul processus (base SQLite, tâches de fond) ; HTTPS par uvicorn avec le certificat du disque de données
-ExecStart=/usr/bin/python3 -P -s -m uvicorn @PAQUET@.@ENTREE@:app --host 0.0.0.0 --port @PORT@ --workers 1 --no-server-header --ssl-certfile /var/lib/@APPLI@/tls/cert.pem --ssl-keyfile /var/lib/@APPLI@/tls/key.pem --timeout-graceful-shutdown 20
+# un seul processus (base SQLite, tâches de fond) ; HTTPS par uvicorn avec le certificat du disque de données ;
+# ksocle.serveur : à l'arrêt, une page web ouverte n'est pas attendue, une requête en cours garde les 20 s
+ExecStart=/usr/bin/python3 -P -s -m @PAQUET@._vendor.ksocle.serveur @PAQUET@.@ENTREE@:app --host 0.0.0.0 --port @PORT@ --workers 1 --no-server-header --ssl-certfile /var/lib/@APPLI@/tls/cert.pem --ssl-keyfile /var/lib/@APPLI@/tls/key.pem --timeout-graceful-shutdown 20
 ExecStartPost=+/bin/rm -f /etc/issue.d/@APPLI@-erreur.issue
 RuntimeDirectory=@APPLI@
 RuntimeDirectoryMode=0700

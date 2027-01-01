@@ -1,4 +1,4 @@
 ksocle-0.6.0-py3-none-any.whl
-sha256 e8b1483e1a3f107cb784ab8f216932498f0804a5a4d12d890be88503b6921edc
+sha256 b5ec5cd6fcb8abe2b34d3a0cff6211173d84bbf415b173edc7ed5795fea26f5c
 Copie figée de ksocle-immuable-app (bibliothèque commune des applis, paquet Python ksocle), extraite du wheel ci-dessus par tools/integrer.py.
 Ne pas modifier ici : corriger ksocle, publier une nouvelle version, relancer tools/integrer.py.

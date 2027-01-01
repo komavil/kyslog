@@ -120,7 +120,7 @@ const _etat = {
     { id: 'j4c5d6', nom: 'sauvegarde', role: 'operator', cree: _maintenant - 500000, cree_par: 'admin', expire: null, dernier: null },
   ],
   passerelle: false,
-  regles: { inactivite: 28800, duree_max: 86400, mdp_min: 12, mdp_max: 1024, hachage: 'scrypt (N=2^15, r=8, p=1)', essais_max: 5, essais_fenetre: 300, identifiant: '^[a-z][a-z0-9_-]{2,31}$' },
+  regles: { inactivite: 28800, duree_max: 86400, mdp_min: 12, mdp_max: 1024, hachage: 'scrypt (N=2^15, r=8, p=3)', essais_max: 5, essais_fenetre: 300, identifiant: '^[a-z][a-z0-9_-]{2,31}$' },
   essai: null,
 };
 if (_q.get('ecran') === 'assistant') Object.assign(_etat.oidc, { actif: false, fournisseur: 'autre', emetteur: '', groupes_admin: [], groupes_operateur: [], libelles: {}, secret_defini: false, url_publique: '' });

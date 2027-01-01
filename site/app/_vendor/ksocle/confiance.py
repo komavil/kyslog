@@ -44,6 +44,7 @@ ANNULE = 'reset-admin lancé à la console pendant ce changement'
 FREIN = 'trop d\'essais de mot de passe auprès de la machine'
 ALERTE_REPRIS = 'acces-approuves'
 LEVEE = ('ok', 'Administrateurs approuvés vérifiés.', 'Approved administrators checked.')
+SCRYPT = (15, 8, 3)            # log2(N), r, p : un des réglages de l'OWASP (Password Storage Cheat Sheet), 32 Mio par calcul
 _echecs: list[float] = []
 _verrou = threading.Lock()
 _ecriture = threading.RLock()
@@ -178,25 +179,48 @@ def connexion_approuvee(socle, cle: str, valeur: dict) -> bool:
     return c['connexions'].get(cle) == e and _connexions(_acces(b)).get(cle) == e
 
 
-def _frein() -> bool:
+class _Frein(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def _essai():
+    """Essai compté avant le calcul, rendu si `reussi[0]` est posé : des demandes lancées ensemble sont toutes comptées."""
     with _verrou:
         t = time.time()
         _echecs[:] = [x for x in _echecs if t - ECHECS_S < x <= t]
-        return len(_echecs) >= ECHECS_MAX
+        if len(_echecs) >= ECHECS_MAX:
+            raise _Frein
+        _echecs.append(t)
+    reussi = [False]
+    try:
+        yield reussi
+    except BaseException:                # annuaire injoignable… : rien n'a été vérifié, rien n'est compté
+        reussi[0] = True
+        raise
+    finally:
+        if reussi[0]:
+            with _verrou, contextlib.suppress(ValueError):
+                _echecs.remove(t)
 
 
 def verifier(socle, utilisateur, secret, convertir=None) -> dict | None:
     """Moteur root, confirmation d'une action du système : le compte (valeurs gardées par root) si c'est un administrateur approuvé et
     que `secret` est son mot de passe ; None sinon, partition de configuration absente comprise (rien n'y est vérifiable : la console
     reste ouverte)."""
-    if not isinstance(utilisateur, str) or not isinstance(secret, str) or not 0 < len(secret) <= 1024 or _frein():
+    try:
+        return _verifier(socle, utilisateur, secret, convertir)
+    except _Frein:
         return None
-    c = compte_approuve(socle, utilisateur, convertir)
-    if c is not None and verifier_mdp(secret, c['hash']):
-        return c
-    with _verrou:
-        _echecs.append(time.time())
-    return None
+
+
+def _verifier(socle, utilisateur, secret, convertir) -> dict | None:
+    if not isinstance(utilisateur, str) or not isinstance(secret, str) or not 0 < len(secret) <= 1024:
+        return None
+    with _essai() as reussi:
+        c = compte_approuve(socle, utilisateur, convertir)
+        reussi[0] = c is not None and verifier_mdp(secret, c['hash'])
+        return c if reussi[0] else None
 
 
 def _preuves(preuves) -> list[dict]:
@@ -213,12 +237,11 @@ def _preuves_autres(preuves, autre) -> dict[bytes, bool]:
         cle = sceau.canon(q)
         if q.get('source', 'local') == 'local' or cle in vues:
             continue
-        if _frein():
-            raise RuntimeError(FREIN)
-        vues[cle] = autre(q) is True
-        if not vues[cle]:
-            with _verrou:
-                _echecs.append(time.time())
+        try:
+            with _essai() as reussi:
+                vues[cle] = reussi[0] = autre(q) is True
+        except _Frein:
+            raise RuntimeError(FREIN) from None
     return vues
 
 
@@ -228,13 +251,14 @@ def _cibles(socle, preuves, vues: dict[bytes, bool], convertir) -> dict[str, str
     out: dict[str, str] = {}
     vues = dict(vues)
     for p in _preuves(preuves):
-        if _frein():                     # preuve peut-être bonne : changement annulé, plutôt qu'un administrateur désapprouvé
-            raise RuntimeError(FREIN)
         q = {k: v for k, v in p.items() if k != 'cible'}
         cle = sceau.canon(q)
         if cle not in vues:
-            vues[cle] = q.get('source', 'local') == 'local' and \
-                verifier(socle, q.get('utilisateur'), q.get('secret'), convertir) is not None
+            try:
+                vues[cle] = q.get('source', 'local') == 'local' and \
+                    _verifier(socle, q.get('utilisateur'), q.get('secret'), convertir) is not None
+            except _Frein:               # preuve peut-être bonne : changement annulé, plutôt qu'un administrateur désapprouvé
+                raise RuntimeError(FREIN) from None
         if vues[cle]:
             out[p['cible']] = f"{q.get('source', 'local')} {q.get('utilisateur')}"
     return out

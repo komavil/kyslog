@@ -42,6 +42,7 @@ from typing import Callable
 from ..aide import liens_aide_langues, masquer
 from .. import demarrage
 from ..assistant import Assistant, Etape
+from ..corps import CORPS_MAX
 from . import reprise as _reprise
 from . import scelles
 from .acces import ROLES, TOTP_A_FAIRE, Acces, Identite
@@ -105,8 +106,11 @@ class Appli:
     jetons_anciens: dict | None = None     # préfixes d'avant encore acceptés : {"kst": "entier", "ks": "id_secret"}
     jeton_vu_pas: int = 60                 # secondes entre deux écritures de « dernière utilisation » d'un jeton
     genres: dict | None = None             # accès propres scellés avec ceux du socle : {nom: (lire, remettre)}
-    confirmer_acces: bool = False          # preuve d'identité redemandée aussi pour ce qui ouvre un accès : OIDC, AD,
+    confirmer_acces: bool = True           # preuve d'identité redemandée aussi pour ce qui ouvre un accès : OIDC, AD,
     #                                        compte créé ou promu, double authentification réinitialisée, jeton admin
+    corps_max: int = CORPS_MAX             # taille maximale du corps d'une requête (413), routes de Socle.envois à part
+    hsts: bool = False                     # <APPLI>_HSTS=1 : HTTPS seul, retenu un an par le navigateur ; seulement avec un
+    #                                        certificat reconnu par tous les postes (autosigné : plus d'accès possible)
     confiance: bool = False                # le moteur root confirme ses actions avec les comptes de l'appli : un changement
     #                                        d'administrateur lui est prouvé par un mot de passe (ksocle.confiance)
     confiance_ad: bool = False             # ce moteur accepte aussi une session Active Directory, dont il vérifie lui-même le
@@ -153,6 +157,7 @@ class Appli:
         return cls(nom=nom, version=version, donnees=donnees, base=base or donnees / f"{nom}.sqlite",
                    hote=hote.split("://", 1)[-1].split("/", 1)[0] if hote else "",
                    cle_passerelle=e("CLE_PASSERELLE").strip(), sans_cle=e("SANS_CLE") == "1",
+                   hsts=e("HSTS").lower() in ("1", "true", "yes", "oui"),
                    reauth_passerelle=e("REAUTH_PASSERELLE").lower() in ("1", "true", "yes", "oui"),
                    admin_user=e("ADMIN_USER") or f"{nom}-admin", admin_password_file=e("ADMIN_PASSWORD_FILE"),
                    admin_totp=e("ADMIN_TOTP").lower() in ("1", "true", "yes", "oui"),
@@ -211,6 +216,9 @@ class Socle:
         self.demarre = None
         self.regles: list[tuple[tuple[str, ...] | None, str, str]] = []
         self.publiques: set[str] = set()
+        # routes qui reçoivent un fichier, « {nom} » admis : {chemin: octets, ou None si la route compte elle-même ce qu'elle écrit}
+        self.envois: dict[str, int | None] = dict.fromkeys(
+            ("/api/v1/security/import", "/api/v1/appbackup/restore/upload", "/api/v1/setup/restore/upload"))
         # gestes réservés à une personne (jeton d'API refusé, 403 auth.humain_requis) : ceux de l'appli en plus de
         # HUMAINS_SOCLE, mêmes triplets (méthodes ou None, préfixe, exact)
         self.humains: list[tuple[tuple[str, ...] | None, str, bool]] = []
@@ -305,7 +313,8 @@ class Socle:
         """Rôle minimum d'une route /api/ : règles de l'appli puis du socle, première qui correspond ; défaut :
         lecture pour GET/HEAD, administrateur pour une écriture."""
         for meths, prefixe, role in self.regles + REGLES_SOCLE:
-            if (meths is None or methode in meths) and chemin.startswith(prefixe):
+            # « /api/v1/me » ne couvre pas « /api/v1/messages » ; « /x/ » ne couvre que ce qui est sous /x
+            if (meths is None or methode in meths) and (chemin == prefixe or chemin.startswith(prefixe.rstrip("/") + "/")):
                 return role
         return "reader" if methode in ("GET", "HEAD") else "admin"
 

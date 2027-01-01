@@ -113,7 +113,7 @@ pub fn coherence(doc: &Value, plus: &[Plus], e: &mut Erreurs) {
         if s(a, "username").is_some_and(|u| !re(&U, r"^[a-z][a-z0-9_-]{2,31}$").is_match(u)) {
             e.add("admin.username", "minuscules, 3 à 32 caractères, lettre en tête");
         }
-        if !s(a, "password_hash").is_some_and(|h| re(&H, r"^scrypt\$15\$8\$1\$[A-Za-z0-9+/]{22}==\$[A-Za-z0-9+/]{43}=$").is_match(h)) {
+        if !s(a, "password_hash").is_some_and(|h| re(&H, r"^scrypt\$15\$8\$[13]\$[A-Za-z0-9+/]{22}==\$[A-Za-z0-9+/]{43}=$").is_match(h)) {
             e.add("admin.password_hash", "mot de passe à saisir (empreinte absente ou invalide)");
         }
     }

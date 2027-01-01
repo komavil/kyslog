@@ -132,8 +132,8 @@ class _Ouverte:
     def lister(self) -> list[dict]:
         return self._faire("lister")
 
-    def recuperer(self, nom: str, local: Path) -> None:
-        self._faire("recuperer", nom, local)
+    def recuperer(self, nom: str, local: Path, maxi: int = _d.RECU_MAX) -> None:
+        self._faire("recuperer", nom, local, maxi)
 
     def supprimer(self, nom: str) -> None:
         self._faire("supprimer", nom)
