@@ -189,13 +189,14 @@ jobs:
           V: ${{ needs.construire.outputs.version }}
         run: |
           export GNUPGHOME="$RUNNER_TEMP/trousseau"
-          install -d -m 0700 "$GNUPGHOME"
-          printf '%s' "$CLE" | gpg --batch --import
+          # une signature par trousseau : à la première, gpg-agent réécrit la clé importée, parfois abîmée (« Corrupted protection »)
           for f in appli/{amd64,arm64}/{"kyslog_$V.manifeste",kyslog.paires}; do
+            install -d -m 0700 "$GNUPGHOME"
+            printf '%s' "$CLE" | gpg --batch --import
             printf '%s' "$PHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --detach-sign --output "$f.sig" "$f"
             gpgv --keyring "$PWD/appliance/socle/kyslog-publication.gpg" "$f.sig" "$f"
+            gpgconf --kill all; rm -rf "$GNUPGHOME"
           done
-          gpgconf --kill all; rm -rf "$GNUPGHOME"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: appli-signee-amd64

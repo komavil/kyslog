@@ -81,10 +81,16 @@ def test_construction_d_essai_separee_et_sans_secret():
 
 
 def _cle_jetable(d):
-    d.mkdir(mode=0o700)
     g = ['gpg', '--homedir', str(d), '--batch', '--pinentry-mode', 'loopback', '--passphrase', 'essai']
-    subprocess.run([*g, '--quick-gen-key', 'ESSAI', 'ed25519', 'sign', '1d'], check=True, capture_output=True)
-    return g
+    for reste in (2, 1, 0):
+        d.mkdir(mode=0o700)
+        r = subprocess.run([*g, '--quick-gen-key', 'ESSAI', 'ed25519', 'sign', '1d'], capture_output=True, text=True, env=os.environ | {'LC_ALL': 'C'})
+        if r.returncode == 0:
+            return g
+        # GnuPG (nvc_set_private_key, common/name-value.c) ôte une espace du sel ou du nonce, une fois sur 20 000 : clé née illisible, à refaire
+        assert reste and 'Corrupted protection' in r.stderr, r.stderr
+        subprocess.run(['gpgconf', '--homedir', str(d), '--kill', 'all'], capture_output=True)
+        shutil.rmtree(d)
 
 
 @pytest.fixture(scope='module')
@@ -430,6 +436,26 @@ def test_signature_refuse_des_architectures_echangees(chaine):
         (w / 'appli/x').rename(w / 'appli/arm64')
     r = chaine.signature(prepare=echanger)[1]
     assert r.returncode != 0 and 'autre architecture' in r.stdout
+
+
+def test_signatures_malgre_une_cle_reecrite_abimee(chaine, tmp_path):
+    """gpg-agent réécrit la clé importée à sa première signature, parfois abîmée (« Corrupted protection ») : aucune étape n'en dépend."""
+    faux = tmp_path / 'bin'
+    faux.mkdir()
+    (faux / 'gpg').write_text(f'''#!/bin/bash
+{shutil.which('gpg')} "$@" || exit
+case " $* " in *" --detach-sign "*) for k in "$GNUPGHOME"/private-keys-v1.d/*.key; do echo abimee > "$k"; echo >> {tmp_path}/abimees; done;; esac
+''')
+    (faux / 'gpg').chmod(0o755)
+    chemin = f'{faux}:{chaine.court}/bin:{os.environ["PATH"]}'
+    w, r = chaine.signature()
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = chaine.jouer('signer', '--import', w, PATH=chemin)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len((tmp_path / 'abimees').read_text().splitlines()) == 4          # deux architectures, manifeste et liste des paires
+    assert chaine.reunion(w).returncode == 0
+    r = chaine.jouer('brouillon', '--import', w, PATH=chemin)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 @pytest.mark.parametrize('arch', ARCHS)
