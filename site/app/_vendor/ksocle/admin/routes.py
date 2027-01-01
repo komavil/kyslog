@@ -24,6 +24,7 @@ from .alertes import DEFAUT as DEFAUT_ALERTES
 from .messages import Refus, langue_requete, texte
 
 LANGUE: contextvars.ContextVar[str] = contextvars.ContextVar("langue", default="en")
+REESSAYER = "60"                      # secondes : refus passager (503)
 LIBELLES_ROLE = {"reader": ("Lecture", "Read-only"), "operator": ("Opérateur", "Operator"),
                  "admin": ("Administrateur", "Administrator")}
 
@@ -127,7 +128,7 @@ def installer(app, socle) -> None:
     # ------------------------------------------------------------------ middleware et erreurs
     @app.exception_handler(Refus)
     async def refus(request: Request, e: Refus):
-        return JSONResponse(e.corps(langue()), status_code=e.code)
+        return JSONResponse(e.corps(langue()), status_code=e.code, headers={"Retry-After": REESSAYER} if e.code == 503 else None)
 
     publiques = PUBLIQUES_SOCLE | socle.publiques
 

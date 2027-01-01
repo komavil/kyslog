@@ -4,16 +4,21 @@
 #   essais      sans aucun secret : essais de l'appliance, avec les paquets de Debian 13 ;
 #   construction_essai  (essai coché, par défaut) : tout dans un seul travail, clés jetables, aucun secret ; les travaux
 #               ci-dessous ne tournent que si essai est décoché ;
+# Publication : amd64 et arm64 dans la même exécution, chacune sur une machine de son type (gratuites pour un dépôt public), et dans la
+# même release. Les fichiers de mise à jour d'arm64 y portent « arm64_ » devant (noms-publies.sh) ; un seul SHA256SUMS pour les livrables.
 #   construire  sans aucun secret : image de l'appli, manifeste non signé → artefact ;
 #   signer      environnement protégé « publication » (relecteur obligatoire : GitHub attend l'approbation avant de
-#               donner les secrets au travail) : ajoute la paire (socle, appli) à la liste, signe le manifeste et la liste ;
-#   assembler   sans secret : .iso, .ova, clé USB à partir des deux images signées → artefact ;
-#   brouillon   environnement « publication », seconde approbation : signe les empreintes des livrables, prépare une
+#               donner les secrets au travail) : ajoute la paire (socle, appli) à la liste de chaque architecture, signe les
+#               manifestes et les listes ;
+#   assembler   sans secret : .iso, .ova, clé USB (arm64 : image USB seule) à partir des deux images signées → artefact ;
+#   brouillon   environnement « publication », seconde approbation : réunit les deux architectures, signe les empreintes, prépare une
 #               release en BROUILLON. La publier reste un geste humain, après les essais au banc : c'est elle qui rend la
 #               paire officielle.
+# Les deux travaux signés ne tournent que depuis la branche main : limiter aussi l'environnement « publication » à cette branche
+# (Settings › Environments › publication › Deployment branches), car une autre branche peut changer ce fichier.
 # Secrets de l'environnement « publication » : KYSLOG_CLE_PRIVEE (clé privée exportée en armure, protégée par sa phrase
 # de passe) et KYSLOG_CLE_PHRASE. Limites GitHub (documentation officielle, décembre 2026) : 14 Go de disque sur
-# ubuntu-24.04, 6 h par travail, fichiers de release < 2 Gio.
+# ubuntu-24.04 et ubuntu-24.04-arm, 6 h par travail, fichiers de release < 2 Gio.
 name: appliance
 on:
   workflow_dispatch:
@@ -23,7 +28,7 @@ on:
         type: boolean
         default: true
       arch:
-        description: "Architecture"
+        description: "Architecture de la construction d'essai (la publication fait les deux)"
         type: choice
         options: [amd64, arm64]
         default: amd64
@@ -38,11 +43,18 @@ on:
         default: ""
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash                # écrit : avec « pipefail » ; par défaut, un échec dans un tube passerait inaperçu
 env:
   DEPOT_SOCLE: ${{ github.repository_owner }}/socle-immuable-debian
 jobs:
   essais:
-    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.essai && format('["{0}"]', inputs.arch) || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -61,9 +73,15 @@ jobs:
   construire:
     if: ${{ !inputs.essai }}
     needs: essais
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false         # l'autre architecture finit ; seul le travail en échec est à relancer
+      matrix:
+        include:
+          - { arch: amd64, machine: ubuntu-24.04 }
+          - { arch: arm64, machine: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 120
-    outputs:
+    outputs:                   # même valeur dans les deux architectures
       version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -73,9 +91,7 @@ jobs:
         env:
           SOCLE: ${{ inputs.socle }}
           PREC: ${{ inputs.socle_precedent }}
-          ARCH: ${{ inputs.arch }}
         run: |
-          [ "$ARCH" = amd64 ] || { echo "::error::arm64 : image USB pour Raspberry Pi, pas encore construite par ce flux"; exit 1; }
           for v in "$SOCLE" ${PREC:+"$PREC"}; do
             [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version de socle x.y.z attendue"; exit 1; }
           done
@@ -87,9 +103,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOCLE: ${{ inputs.socle }}
           PREC: ${{ inputs.socle_precedent }}
+          ARCH: ${{ matrix.arch }}
         run: |
+          # fichiers de cette architecture seulement, remis à leur nom : « arm64_ » devant ceux d'arm64 dans la release du socle ;
+          # les deux motifs d'amd64 : tout ce qui ne commence pas par « ar »
+          if [ "$ARCH" = arm64 ]; then m=(-p 'arm64_*'); else m=(-p '[^a]*' -p 'a[^r]*'); fi
           for v in "$SOCLE" ${PREC:+"$PREC"}; do
-            gh release download "v$v" -R "$DEPOT_SOCLE" -D "dist/socle-$v"
+            d="dist/socle-$v"
+            gh release download "v$v" -R "$DEPOT_SOCLE" -D "$d" "${m[@]}"
+            if [ "$ARCH" = arm64 ]; then for f in "$d"/arm64_*; do mv "$f" "$d/${f##*/arm64_}"; done; fi
+            grep -qx "ARCH=$ARCH" "$d/socle.env" || { echo "::error::socle $v : pas de fichiers $ARCH"; exit 1; }
           done
       - env:
           V: ${{ steps.v.outputs.version }}
@@ -111,12 +134,13 @@ jobs:
           df -h /
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: appli-non-signee
+          name: appli-non-signee-${{ matrix.arch }}
           path: dist/appli-${{ steps.v.outputs.version }}
           retention-days: 7
           compression-level: 0
   signer:
     needs: construire
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: publication
@@ -126,24 +150,38 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: appli-non-signee
-          path: appli
+          name: appli-non-signee-amd64
+          path: appli/amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: appli-non-signee-arm64
+          path: appli/arm64
       - env:
           GH_TOKEN: ${{ github.token }}
           SOCLE: ${{ inputs.socle }}
         run: |
-          gh release download "v$SOCLE" -R "$DEPOT_SOCLE" -D socle -p socle.env -p SHA256SUMS -p SHA256SUMS.gpg
-          # noyau et niveau du socle entrent dans la liste signée : origine contrôlée d'abord
-          gpgv --keyring "$PWD/appliance/socle/socle-publication.gpg" socle/SHA256SUMS.gpg socle/SHA256SUMS
-          (cd socle && grep ' socle\.env$' SHA256SUMS | sha256sum -c -)
-          # la liste publiée est complétée, jamais recommencée ; absente seulement avant la première appliance
-          if gh release download -R "$GITHUB_REPOSITORY" -D appli -p kyslog.paires -p kyslog.paires.sig; then
-            gpgv --keyring "$PWD/appliance/socle/kyslog-publication.gpg" appli/kyslog.paires.sig appli/kyslog.paires
-          else
-            n=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].assets[].name | select(. == "kyslog.paires")' | wc -l)
-            [ "$n" = 0 ] || { echo "::error::une liste de paires est publiée mais absente de la dernière release"; exit 1; }
-          fi
-          python3 appliance/socle-immuable/outils/paires.py ajouter --liste appli/kyslog.paires --socle socle --appli appli
+          for a in amd64 arm64; do
+            if [ "$a" = arm64 ]; then p=arm64_; else p=""; fi
+            s="socle/$a" d="appli/$a"
+            grep -qx "ARCH=$a" "$d/couche.env" || { echo "::error::$d : image d'une autre architecture"; exit 1; }
+            gh release download "v$SOCLE" -R "$DEPOT_SOCLE" -D "$s" -p "${p}socle.env" -p "${p}SHA256SUMS" -p "${p}SHA256SUMS.gpg"
+            if [ -n "$p" ]; then for f in "$s/$p"*; do mv "$f" "$s/${f##*/"$p"}"; done; fi
+            # noyau et niveau du socle entrent dans la liste signée : origine contrôlée d'abord
+            gpgv --keyring "$PWD/appliance/socle/socle-publication.gpg" "$s/SHA256SUMS.gpg" "$s/SHA256SUMS"
+            (cd "$s" && grep ' socle\.env$' SHA256SUMS | sha256sum -c -)
+            grep -qx "ARCH=$a" "$s/socle.env" || { echo "::error::socle $SOCLE : pas de fichiers $a"; exit 1; }
+            # une liste par architecture ; la liste publiée est complétée, jamais recommencée ; absente seulement avant la
+            # première appliance de cette architecture
+            l="${p}kyslog.paires"
+            if gh release download -R "$GITHUB_REPOSITORY" -D "listes/$a" -p "$l" -p "$l.sig"; then
+              gpgv --keyring "$PWD/appliance/socle/kyslog-publication.gpg" "listes/$a/$l.sig" "listes/$a/$l"
+              cp "listes/$a/$l" "$d/kyslog.paires"
+            else
+              noms=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].assets[].name')
+              ! grep -qxF "$l" <<<"$noms" || { echo "::error::$l est publiée mais absente de la dernière release"; exit 1; }
+            fi
+            python3 appliance/socle-immuable/outils/paires.py ajouter --liste "$d/kyslog.paires" --socle "$s" --appli "$d"
+          done
       - env:
           CLE: ${{ secrets.KYSLOG_CLE_PRIVEE }}
           PHRASE: ${{ secrets.KYSLOG_CLE_PHRASE }}
@@ -152,20 +190,32 @@ jobs:
           export GNUPGHOME="$RUNNER_TEMP/trousseau"
           install -d -m 0700 "$GNUPGHOME"
           printf '%s' "$CLE" | gpg --batch --import
-          for f in "appli/kyslog_$V.manifeste" appli/kyslog.paires; do
+          for f in appli/{amd64,arm64}/{"kyslog_$V.manifeste",kyslog.paires}; do
             printf '%s' "$PHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --detach-sign --output "$f.sig" "$f"
             gpgv --keyring "$PWD/appliance/socle/kyslog-publication.gpg" "$f.sig" "$f"
           done
           gpgconf --kill all; rm -rf "$GNUPGHOME"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: appli-signee
-          path: appli
+          name: appli-signee-amd64
+          path: appli/amd64
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: appli-signee-arm64
+          path: appli/arm64
           retention-days: 7
           compression-level: 0
   assembler:
     needs: [construire, signer]
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false         # l'autre architecture finit ; seul le travail en échec est à relancer
+      matrix:
+        include:
+          - { arch: amd64, machine: ubuntu-24.04, formats: 'iso,ova,usb' }
+          - { arch: arm64, machine: ubuntu-24.04-arm, formats: usb }
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -173,34 +223,48 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: appli-signee
+          name: appli-signee-${{ matrix.arch }}
           path: dist/appli
       - env:
           GH_TOKEN: ${{ github.token }}
           SOCLE: ${{ inputs.socle }}
-          V: ${{ needs.construire.outputs.version }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          gh release download "v$SOCLE" -R "$DEPOT_SOCLE" -D "dist/socle-$SOCLE"
+          # fichiers de cette architecture seulement, remis à leur nom : « arm64_ » devant ceux d'arm64 dans la release du socle ;
+          # les deux motifs d'amd64 : tout ce qui ne commence pas par « ar »
+          if [ "$ARCH" = arm64 ]; then m=(-p 'arm64_*'); else m=(-p '[^a]*' -p 'a[^r]*'); fi
+          for v in "$SOCLE" ${PREC:+"$PREC"}; do
+            d="dist/socle-$v"
+            gh release download "v$v" -R "$DEPOT_SOCLE" -D "$d" "${m[@]}"
+            if [ "$ARCH" = arm64 ]; then for f in "$d"/arm64_*; do mv "$f" "$d/${f##*/arm64_}"; done; fi
+            grep -qx "ARCH=$ARCH" "$d/socle.env" || { echo "::error::socle $v : pas de fichiers $ARCH"; exit 1; }
+          done
+      - env:
+          SOCLE: ${{ inputs.socle }}
+          V: ${{ needs.construire.outputs.version }}
+          FORMATS: ${{ matrix.formats }}
+        run: |
           # /var/tmp : dossier de la machine, pas la couche du conteneur (le noyau refuse un overlay sur un overlay)
           sudo install -d -m 0755 /mnt/construction
           docker run --rm --privileged -v /dev:/dev -v /mnt/construction:/var/tmp -v "$PWD:/w" -w /w \
-            -e V -e SOCLE -e SUDO_USER=root -e SUDO_UID="$(id -u)" -e SUDO_GID="$(id -g)" debian:trixie bash -euc '
+            -e V -e SOCLE -e FORMATS -e SUDO_USER=root -e SUDO_UID="$(id -u)" -e SUDO_GID="$(id -g)" debian:trixie bash -euc '
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends squashfs-tools zstd fdisk dosfstools e2fsprogs xorriso mtools qemu-utils \
               xz-utils gnupg gpgv python3 systemd-boot-efi cryptsetup-bin >/dev/null
             appliance/build-appli.sh livrables "$V" --socle "/w/dist/socle-$SOCLE" --appli /w/dist/appli --sans-signature \
-              --formats iso,ova,usb'
+              --formats "$FORMATS"'
           df -h /
           # fichiers de release : moins de 2 Gio chacun
-          ! find "dist/livrables-$V" -type f -size +2097151k | grep . || { echo "::error::fichier de 2 Gio ou plus"; exit 1; }
+          ! find "dist/livrables-$V" dist/appli -type f -size +2097151k | grep . || { echo "::error::fichier de 2 Gio ou plus"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: livrables
+          name: livrables-${{ matrix.arch }}
           path: dist/livrables-${{ needs.construire.outputs.version }}
           retention-days: 7
           compression-level: 0
   brouillon:
     needs: [construire, assembler]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: publication
@@ -212,32 +276,72 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: livrables
-          path: livrables
+          name: livrables-amd64
+          path: livrables/amd64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: appli-signee
-          path: appli
+          name: livrables-arm64
+          path: livrables/arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: appli-signee-amd64
+          path: appli/amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: appli-signee-arm64
+          path: appli/arm64
+      # les deux architectures dans un seul dossier, tout contrôlé avant que la clé n'entre en jeu
       - env:
-          CLE: ${{ secrets.KYSLOG_CLE_PRIVEE }}
-          PHRASE: ${{ secrets.KYSLOG_CLE_PHRASE }}
-          GH_TOKEN: ${{ github.token }}
           SOCLE: ${{ inputs.socle }}
           V: ${{ needs.construire.outputs.version }}
         run: |
           # une construction d'essai (clés jetables) ne se publie jamais
           ! find livrables appli -iname '*essai*' | grep . || { echo "::error::fichiers d'essai : publication refusée"; exit 1; }
-          (cd livrables && sha256sum --quiet -c SHA256SUMS)
+          mkdir publie
+          for a in amd64 arm64; do
+            grep -qx "ARCH=$a" "appli/$a/couche.env" || { echo "::error::appli/$a : image d'une autre architecture"; exit 1; }
+            [ "$(cat "livrables/$a/PAIRE")" = "$SOCLE:$V" ] || { echo "::error::livrables/$a : une autre paire que $SOCLE:$V"; exit 1; }
+            (cd "livrables/$a" && sha256sum --quiet -c SHA256SUMS)
+            rm "livrables/$a/PAIRE"
+          done
+          # un seul SHA256SUMS ; la page de setup, faite par les deux, est la même
+          sort -u -k2 -k1,1 livrables/{amd64,arm64}/SHA256SUMS > SHA256SUMS
+          rm livrables/{amd64,arm64}/SHA256SUMS
+          bash appliance/socle-immuable/construction/noms-publies.sh arm64 appli/arm64
+          reunir() {
+            local f n
+            for f in "$@"; do
+              n="publie/${f##*/}"
+              [ ! -e "$n" ] || cmp "$f" "$n" || { echo "::error::${f##*/} : deux fichiers différents du même nom"; exit 1; }
+              mv -f "$f" "$n"
+            done
+          }
+          reunir livrables/{amd64,arm64}/*
+          diff <(cut -c67- SHA256SUMS | sort) <(find publie -type f -printf '%f\n' | sort) || { echo "::error::SHA256SUMS : pas la liste exacte des livrables"; exit 1; }
+          reunir SHA256SUMS appli/{amd64,arm64}/*
+          (cd publie && sha256sum --quiet -c SHA256SUMS)
+          for f in "kyslog-$V.ova" "kyslog-$V-amd64.iso" "kyslog-$V-usb-amd64.img.xz" "kyslog-$V-usb-arm64.img.xz" kyslog-setup.html \
+                   {,arm64_}{"kyslog_$V.manifeste",kyslog.paires}{,.sig}; do
+            [ -s "publie/$f" ] || { echo "::error::$f absent : release incomplète"; exit 1; }
+          done
+      - env:
+          CLE: ${{ secrets.KYSLOG_CLE_PRIVEE }}
+          PHRASE: ${{ secrets.KYSLOG_CLE_PHRASE }}
+        run: |
           export GNUPGHOME="$RUNNER_TEMP/trousseau"
           install -d -m 0700 "$GNUPGHOME"
           printf '%s' "$CLE" | gpg --batch --import
           printf '%s' "$PHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --detach-sign \
-            --output livrables/SHA256SUMS.gpg livrables/SHA256SUMS
+            --output publie/SHA256SUMS.gpg publie/SHA256SUMS
           gpgconf --kill all; rm -rf "$GNUPGHOME"
-          gpgv --keyring "$PWD/appliance/socle/kyslog-publication.gpg" livrables/SHA256SUMS.gpg livrables/SHA256SUMS
-          rm -f livrables/PAIRE
+          gpgv --keyring "$PWD/appliance/socle/kyslog-publication.gpg" publie/SHA256SUMS.gpg publie/SHA256SUMS
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SOCLE: ${{ inputs.socle }}
+          V: ${{ needs.construire.outputs.version }}
+        run: |
           gh release create "v$V" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "kyslog $V" \
-            --notes "kyslog $V avec le socle $SOCLE, en brouillon : à publier après les essais au banc." livrables/* appli/*
+            --notes "kyslog $V avec le socle $SOCLE, amd64 et arm64, en brouillon : à publier après les essais au banc." publie/*
   # Construction d'essai (essai : coché par défaut) : socle construit depuis la copie du dépôt, image de l'appli, paire,
   # .iso, .ova et clé USB, dans un seul travail et sans aucun secret. Signature par des clés créées dans la machine et
   # perdues avec elle : ces fichiers ne se mettent pas à jour vers une version publiée, et ne sont pas à publier.

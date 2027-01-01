@@ -44,7 +44,7 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 # dpkg-query : inventaire des paquets du système pour la page Sécurité (sans lui, leurs failles manqueraient sans rien dire) ;
 # /usr/lib/klibc : shell du socle, rangé sous /usr/lib, interdit à part
 NoExecPaths=/ -/usr/lib/klibc
-ExecPaths=/usr/bin/python3 /usr/bin/python3.13 /usr/bin/dpkg-query /usr/lib /lib /lib64
+ExecPaths=/usr/bin/python3 /usr/bin/python3.13 /usr/bin/dpkg-query /usr/lib /lib -/lib64
 # ni mémoire à la fois inscriptible et exécutable, ni outils et bibliothèques du canal invité-hyperviseur VMware :
 # même compromis, le service ne lit pas l'environnement OVF de la VM (propriété du mot de passe de l'appliance ;
 # revue de sécurité S1-03, à contrôler au banc : LAB.md)

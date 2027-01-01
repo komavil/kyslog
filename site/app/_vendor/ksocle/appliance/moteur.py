@@ -21,6 +21,7 @@ import fcntl
 import hashlib
 import hmac
 import importlib.util
+import inspect
 import ipaddress
 import json
 import os
@@ -158,8 +159,16 @@ ANGLAIS = {'mise en service d\'une mise à jour en cours : réessayer dans quelq
            'mise en service d\'une mise à jour': 'update being put into service',
            'redémarrage du système en cours : réessayer dans quelques minutes': 'the system is restarting: try again in a few minutes',
            'redémarrage du système en cours': 'the system is restarting', 'travaux en cours illisibles': 'work in progress unreadable', 'mise à jour par image': 'image update', 'action du système immuable en cours': 'immutable system action in progress',
+           ' : l\'extinction l\'interromprait (à confirmer)': ': the shutdown would interrupt it (to be confirmed)',
+           'extinction refusée par systemd': 'shutdown refused by systemd',
            ' : le redémarrage complet l\'interromprait (à confirmer)': ': the full restart would interrupt it (to be confirmed)',
            'l\'appli en service ne répond pas normalement': 'the running application does not answer normally',
+           'clé protégée par une phrase de passe : la donner sans': 'key protected by a passphrase: provide it without one',
+           'la clé ne correspond pas au certificat': 'the key does not match the certificate',
+           'clé ou signature trop faible : le service ne la chargerait pas': 'key or signature too weak: the service would not load it',
+           'certificat ou clé illisible': 'certificate or key unreadable', 'certificat expiré': 'certificate expired',
+           'certificat et clé PEM attendus': 'PEM certificate and key expected',
+           ' : le changement de certificat l\'interromprait, réessayer plus tard': ': changing the certificate would interrupt it, try again later',
            ' : pas fini après ': ': not finished after ', ' s, réessayer plus tard': ' s, try again later'}
 
 
@@ -272,7 +281,7 @@ ENFERMEMENT = ('NoNewPrivileges=yes', 'CapabilityBoundingSet=', 'AmbientCapabili
                'RestrictSUIDSGID=yes', 'RestrictNamespaces=yes', 'RestrictRealtime=yes', 'LockPersonality=yes',
                'MemoryDenyWriteExecute=yes', 'SystemCallArchitectures=native', 'SystemCallFilter=@system-service',
                'SystemCallErrorNumber=EPERM', 'NoExecPaths=/ -/usr/lib/klibc',
-               'ExecPaths=/usr/bin/python3 /usr/bin/python3.13 /usr/bin/env /usr/lib /lib /lib64', 'UMask=0077')
+               'ExecPaths=/usr/bin/python3 /usr/bin/python3.13 /usr/bin/env /usr/lib /lib -/lib64', 'UMask=0077')
 
 
 def en_compte(cmd: list[str], timeout: float = 60, entree=None, env: dict | None = None, reseau: bool = False,
@@ -455,17 +464,23 @@ def verifier_console(utilisateur: str, secret_saisi: str) -> bool:
 
 # ============================================================================================== service
 def adresse_courante(d: dict, delai: float = 90) -> str | None:
-    for x in FORMAT.identite(d).get('interfaces') or []:
+    """Adresse de gestion : la première fixe, sinon le bail DHCP d'une carte réglée. Une adresse posée par l'appli sur la
+    même carte (BMC simulée, adresse de service) n'a pas de durée de bail : pas annoncée à sa place."""
+    interfaces = _format().identite(d).get('interfaces') or []
+    for x in interfaces:
         if x['mode'] == 'statique':
             return x['adresse'].split('/')[0]
+    voulues = [f"{x['carte']}.{x['vlan']}" if x.get('vlan') else x['carte'] for x in interfaces]
     fin = time.time() + delai
     while True:
-        r = _run(['ip', '-4', '-o', 'addr', 'show', 'scope', 'global'], 10)
-        m = re.search(r'inet (\d+\.\d+\.\d+\.\d+)/', r.stdout)
-        if m:
-            return m.group(1)
-        if time.time() >= fin:
-            return None
+        vues = re.findall(r'^\d+: ([^\s@]+)\S*\s+inet (\d+\.\d+\.\d+\.\d+)/(.*)$',
+                          _run(['ip', '-4', '-o', 'addr', 'show', 'scope', 'global'], 10).stdout, re.M)
+        vues.sort(key=lambda v: voulues.index(v[0]) if v[0] in voulues else len(voulues))
+        for _, adr, suite in vues:
+            if ' dynamic ' in suite:
+                return adr
+        if time.time() >= fin:            # bail sans fin : rien ne le distingue d'une adresse posée, la première est prise
+            return vues[0][1] if vues else None
         time.sleep(3)
 
 
@@ -483,7 +498,7 @@ def adresse_noter(d: dict, delai: float) -> str | None:
 def env_service(d: dict) -> dict:
     """Environnement du service (EnvironmentFile en RAM, root 0600, lu par systemd seulement)."""
     etat = lire_json_sans_lien(ETAT) or {}
-    ident, langue = FORMAT.identite(d), FORMAT.langue(d)
+    ident, langue = _format().identite(d), _format().langue(d)
     adr = etat.get('adresse') or ident['hostname']
     e = {D.var_donnees: DONNEES_APP, f'{N}_ADRESSE_ANNONCEE': f'https://{adr}',
          f'{N}_ADMIN_USER': etat.get('admin_user') or f'{NOM}-admin',
@@ -769,13 +784,17 @@ def maj_en_cours() -> bool:
     return p.stdout.strip().split('=', 1)[-1] in ('active', 'activating', 'reloading', 'deactivating')
 
 
-def occupe_appli(complet: bool = True) -> tuple[list[str], list[str]]:
+def _veut_la_voie() -> bool:
+    return 'voie' in inspect.signature(D.occupe).parameters
+
+
+def occupe_appli(complet: bool = True, voie: str = '') -> tuple[list[str], list[str]]:
     """(ce que l'appli déclare impossible à couper, ce qu'elle tient pour bloqué) : `occupe`. Contrôle en panne : occupé, jamais libre par défaut ; il reste le
-    redémarrage complet confirmé."""
+    redémarrage complet confirmé. `voie` : ce qui est demandé (services, soft-reboot, kexec, complet, nettoyage), vide = simple relevé."""
     if D.occupe is None:
         return [], []
     try:
-        ici, bloques = ([(str(fr), str(en)) for fr, en in x] for x in D.occupe(complet))
+        ici, bloques = ([(str(fr), str(en)) for fr, en in x] for x in (D.occupe(complet, voie=voie) if _veut_la_voie() else D.occupe(complet)))
     except Exception as e:  # noqa: BLE001
         journal(f'travaux de l\'appli illisibles : {type(e).__name__} : {e}', 'user.err')
         return ['travaux en cours illisibles'], []
@@ -786,12 +805,12 @@ def occupe_appli(complet: bool = True) -> tuple[list[str], list[str]]:
     return [fr for fr, _ in ici], [fr for fr, _ in bloques]
 
 
-def operations_en_cours() -> list[str]:
+def operations_en_cours(pour: str = '') -> list[str]:
     """Opérations qu'un redémarrage interromprait : mise à jour par image, mise en service en cours, celles que l'appli
     déclare impossibles à couper."""
     from . import voie
     return (['mise à jour par image'] if maj_en_cours() else []) \
-        + (['mise en service d\'une mise à jour'] if voie.en_pause() and not voie.arret_accorde() else []) + occupe_appli()[0]
+        + (['mise en service d\'une mise à jour'] if voie.en_pause() and not voie.arret_accorde() else []) + occupe_appli(voie=pour)[0]
 
 
 def redemarrage_permis() -> None:
@@ -805,11 +824,16 @@ def nettoyage_pret(motif: str = 'planifie', reprise: int = 0) -> int:
     # travail du service : attendu par le seul nettoyage planifié, reports_max essais au plus (un service compromis ne le
     # repousse pas sans fin) ; jamais après un contrôle d'intégrité en échec ni sur demande d'un administrateur
     from . import voie
-    o = operations_en_cours() + (voie.annonces() if motif == 'planifie' and reprise < D.reports_max else [])
+    o = operations_en_cours(voie.ARRET) + (voie.annonces() if motif == 'planifie' and reprise < D.reports_max else [])
     if not o:
         # rien ne démarre plus jusqu'au redémarrage ; relu une fois la pause posée : un travail commencé juste avant se voit
-        voie.fermer_avant_arret()
-        o = operations_en_cours() + (voie.annonces() if motif == 'planifie' and reprise < D.reports_max else [])
+        try:
+            voie.fermer_avant_arret()
+        except Exception as e:  # noqa: BLE001 - l'appli n'a pas suivi la pause : rien n'est coupé
+            journal(f'redémarrage remis : pause refusée ({type(e).__name__} : {e})', 'user.err')
+            print('pause refusée par l\'appli : plus tard')
+            return 75
+        o = operations_en_cours(voie.ARRET) + (voie.annonces() if motif == 'planifie' and reprise < D.reports_max else [])
         if o:
             voie.rouvrir()
     if o:
@@ -1053,7 +1077,7 @@ def fichier_setup() -> dict | None:
     try:
         r = s.charger(NOM, socle().app_conf().get('SOCLE_LABEL', ''), D.setup_plus)
         if r is not None:
-            FORMAT.depuis_proprietes(r[1], strict=True)
+            _format().depuis_proprietes(r[1], strict=True)
     except (s.SetupErreur, ValueError, OSError) as e:
         fr, en = (e.texte('fr'), e.texte('en')) if isinstance(e, s.SetupErreur) else (str(e), str(e))
         journal(f'fichier de setup refusé : {fr}', 'user.warning')
@@ -1096,7 +1120,7 @@ def installation_questions(langue: str, montage: str, mode: str) -> int:
     try:
         r = s.charger(NOM, socle().app_conf().get('SOCLE_LABEL', ''), D.setup_plus)
         if r is not None:
-            FORMAT.depuis_proprietes(r[1], strict=True)
+            _format().depuis_proprietes(r[1], strict=True)
             print(('Fichier de setup lu : ' if fr else 'Setup file read: ') + r[2])
             return garder(r[1])
     except (s.SetupErreur, ValueError, OSError) as e:
@@ -1119,7 +1143,7 @@ def installation_questions(langue: str, montage: str, mode: str) -> int:
             p[f'{NOM}.dns'] = q('Serveurs DNS (séparés par des virgules)', 'DNS servers (comma separated)',
                                 p[f'{NOM}.gateway'])
         try:
-            FORMAT.depuis_proprietes(p, strict=True)
+            _format().depuis_proprietes(p, strict=True)
         except ValueError as e:
             print(('Valeur refusée : ' if fr else 'Rejected: ') + str(e))
             continue
@@ -1240,12 +1264,12 @@ def _motif(v, defaut: str) -> str:
 # de mot de passe ; le socle a son propre verrou pour la partition de configuration
 ACTIONS_ACCES = {'acces_lire', 'acces_sceller', 'acces_alerter'}
 ACTIONS_LECTURE = ACTIONS_ACCES | {'etat', 'apropos', 'alertes', 'alerte_lever', 'config_liste', 'config_lire', 'config_courante',
-                   'maj_statut', 'reglages_lire', 'disques', 'acces_systeme_lire', 'acces_systeme_fermer', 'voie_etat', 'redemarrage_complet'}
+                   'maj_statut', 'reglages_lire', 'disques', 'certificat_lire', 'acces_systeme_lire', 'acces_systeme_fermer', 'voie_etat', 'redemarrage_complet', 'eteindre'}
 # voie_decision et maj_activer relisent l'image entière ; hors du verrou global, que leur contrôle (voie.py) essaie de prendre,
 # comme celui de reinitialiser (reinitialisation)
 ACTIONS_LONGUES = {'integrite', 'attester', 'maj_verifier', 'distantes_lister', 'distante_lire', 'voie_decision', 'maj_activer', 'reinitialiser'}
 ACTIONS_VERROU = {'maj_lancer', 'basculer', 'nettoyage', 'reglages_ecrire', 'acces_systeme_ouvrir', 'root_mot_de_passe', 'cles_ssh', 'config_retour',
-                  'config_ecrire', 'config_garder', 'config_remettre', 'distante_reprendre', 'reinstaller', 'confirmation_changer'}
+                  'config_ecrire', 'config_garder', 'config_remettre', 'distante_reprendre', 'reinstaller', 'confirmation_changer', 'certificat_importer', 'certificat_refaire', 'certificat_reprendre'}
 # actions d'un autre compte (`appelants`) : ni au service, ni sous le verrou global, qu'il pourrait garder occupé
 ACTIONS_APPELANTS = {x for a in D.appelants.values() for x in a if x in D.actions}
 ACTIONS_VERROU |= set(D.actions) - ACTIONS_APPELANTS
@@ -1314,6 +1338,7 @@ def op(action: str, **a):
     """Opération de la page Système immuable (liste fermée, arguments validés ici). Les actions qui écrivent ou
     redémarrent passent sous le verrou global ; les actions sensibles sont confirmées par le mot de passe de
     l'appliance, vérifié ici (socle.confirmer → verificateur)."""
+    from . import certificat as certificats
     from . import cycle, voie
     s = socle()
     if action in ACTIONS_ACCES:
@@ -1327,7 +1352,7 @@ def op(action: str, **a):
         e['maj_en_cours'] = maj_en_cours()
         e['alertes'] = alertes()
         e['hostname'] = socket.gethostname().split('.')[0]     # le service a son propre espace UTS (ProtectHostname)
-        e['propres'] = list(D.actions)                     # actions propres à l'appli (page Système immuable)
+        e['propres'] = list(D.actions_page)                # actions propres ouvertes à la page Système immuable
         if isinstance(e.get('donnees'), dict):
             e['donnees'].update(liaison_donnees())               # disque refusé au démarrage, disques candidats
         e['confirmation'] = {'defini': bool(_confirmation().get('hash')),
@@ -1336,7 +1361,8 @@ def op(action: str, **a):
     if action == 'apropos':
         return {'version': _version(), 'commit': _commit(), 'hostname': socket.gethostname().split('.')[0]}
     if action == 'alertes':
-        return alertes()
+        # alertes du socle : message en français seulement ; l'e-mail part sans langue d'interface
+        return {c: {**x, 'message_en': x.get('message_en') or erreur_en_anglais(x.get('message') or '')} for c, x in alertes().items()}
     if action == 'alerte_lever':
         code = str(a.get('code') or '')
         if not CODE_RE.fullmatch(code):
@@ -1352,19 +1378,19 @@ def op(action: str, **a):
         return s.config_liste()
     if action == 'config_courante':
         sg = cycle.signee()
-        return {'n': sg.n, 'etat': sg.etat, 'config': FORMAT.publique(sg.config if sg.config is not None else cycle.courante())}
+        return {'n': sg.n, 'etat': sg.etat, 'config': _format().publique(sg.config if sg.config is not None else cycle.courante())}
     if action == 'config_lire':
         n = int(a['n'])
         try:
-            d = FORMAT.lire(s.config_lire(n))
+            d = _format().lire(s.config_lire(n))
         except ValueError:
             d = None
         if d is None:
             return {'n': n, 'config': None, 'diff': [], 'lisible': False}
         # différences : ce qu'un retour changerait vraiment ; aucun secret, même chiffré, ne sort du moteur
         cour = cycle.courante()
-        return {'n': n, 'config': FORMAT.publique(d), 'lisible': True,
-                'diff': FORMAT.diff(FORMAT.publique(cour), FORMAT.publique(cycle.revenir(cour, d)))}
+        return {'n': n, 'config': _format().publique(d), 'lisible': True,
+                'diff': _format().diff(_format().publique(cour), _format().publique(cycle.revenir(cour, d)))}
     if action == 'integrite':
         return integrite_hors_processus()
     if action == 'attester':
@@ -1392,6 +1418,8 @@ def op(action: str, **a):
         return [{'path': x.get('path'), 'size': x.get('size'), 'model': (x.get('model') or '').strip()}
                 for x in liste if x.get('type') == 'disk' and x.get('name') != demarrage
                 and DISQUE_RE.fullmatch(x.get('path') or '')]
+    if action == 'certificat_lire':
+        return certificats.infos()
     if action == 'acces_systeme_lire':
         return s._acces().etat()
     if action == 'acces_systeme_fermer':
@@ -1420,6 +1448,16 @@ def op(action: str, **a):
             if occupe:
                 raise Refus(f'{", ".join(occupe)} : le redémarrage complet l\'interromprait (à confirmer)')
         return s.redemarrage_complet(_conf(a))
+    if action == 'eteindre':
+        confirmer_fort(a, 'extinction')
+        if a.get('forcer') is not True:
+            occupe = voie.occupe(voie='complet')[0] + (['mise en service d\'une mise à jour'] if voie.en_pause() else [])
+            if occupe:
+                raise Refus(f'{", ".join(occupe)} : l\'extinction l\'interromprait (à confirmer)')
+        journal(f'extinction demandée par {_auteur(a.get("auteur"))}', 'auth.notice')
+        if os.environ.get('SOCLE_APPLI_ACTIF') != '1' and _run(['systemctl', 'poweroff', '--no-block'], 30).returncode:
+            raise Refus('extinction refusée par systemd')
+        return {'extinction': True}
     if action in ACTIONS_APPELANTS:
         with serialise('appelants'):           # la pause attend la fin de l'action commencée (voie._poser)
             voie.exiger_ouvert()
@@ -1436,7 +1474,7 @@ def op(action: str, **a):
             return {'change': True}
         if action == 'config_ecrire':
             confirmer_fort(a, 'configuration')
-            nv = FORMAT.modifier(cycle.courante(), a.get('modif') or {})
+            nv = _format().modifier(cycle.courante(), a.get('modif') or {})
             return cycle.changer(nv, _motif(a.get('motif'), 'modifiée depuis l\'interface'), a.get('auteur'))
         if action in ('config_garder', 'config_remettre'):
             mdp_change_exige('configuration')
@@ -1497,6 +1535,12 @@ def op(action: str, **a):
         if action == 'cles_ssh':
             mdp_change_exige('clés SSH')
             return s._acces().cles_definir(_textes(a.get('cles'), 32, 5000), _auteur(a.get('auteur')), _conf(a))
+        if action == 'certificat_importer':
+            return certificats.importer(a, confirmer_fort)
+        if action == 'certificat_refaire':
+            return certificats.refaire(a, confirmer_fort)
+        if action == 'certificat_reprendre':
+            return certificats.reprendre(a)
         if action == 'config_retour':
             confirmer_fort(a, 'retour de configuration')
             n = int(a['n'])
@@ -1511,8 +1555,15 @@ def op(action: str, **a):
 
 
 def _format():
-    from . import formats
-    return D.format() if D.format else formats.FormatJson(NOM)
+    """Format de la configuration, construit au premier usage : la déclaration peut importer le moteur, dans n'importe quel ordre."""
+    g = globals()
+    if 'FORMAT' not in g:
+        from . import formats
+        g['FORMAT'] = D.format() if D.format else formats.FormatJson(NOM)
+    return g['FORMAT']
 
 
-FORMAT = _format()
+def __getattr__(nom: str):
+    if nom == 'FORMAT':
+        return _format()
+    raise AttributeError(f'module {__name__!r} has no attribute {nom!r}')

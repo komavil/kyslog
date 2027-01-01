@@ -37,9 +37,12 @@ class Declaration:
     env: Callable | None = None                         # (adresse, langue, secret) -> dict
     banniere: Callable | None = None                    # (adresse) -> list[str]
     actions: tuple = ()
+    actions_page: tuple = ()                            # celles de `actions` que la page peut demander (/immuable/propre/<action>)
     op: Callable | None = None                          # (action, args, confirmer) -> résultat, None = action commune
     ctl: Callable | None = None                         # (commande, args) -> code, None = commande inconnue
-    occupe: Callable | None = None                      # (complet) -> ([(fr, en)] en cours : jamais coupé, [(fr, en)] bloqués)
+    occupe: Callable | None = None                      # (complet[, voie]) -> ([(fr, en)] en cours : jamais coupé, [(fr, en)] bloqués)
+    pause: Callable | None = None                       # (voie, duree) : pause posée pour `duree` secondes, 0 = levée
+    ecarts: dict = field(default_factory=dict)          # {voie jamais permise ou unité laissée en marche: raison}
     entree: str = 'main'                                # module du service dans le paquet : <paquet>.<entree>:app
     unite_propre: bool = False                          # service root : appliance/systemd/<appli>.service est celle de l'appli
     unites: tuple = ()                                  # autres unités exigées actives par le contrôle de santé
@@ -80,7 +83,7 @@ def declarer(**k) -> Declaration:
     for (proto, public), interne in d.redirections.items():
         if proto not in ('tcp', 'udp') or not 1 <= public <= 65535 or not 1024 <= interne <= 65535:
             raise ErreurDeclaration(f'redirection invalide : {proto} {public} -> {interne}')
-    if not re.fullmatch(r'[a-z][a-z0-9_]{0,30}', d.entree or ''):
+    if not re.fullmatch(r'[a-z][a-z0-9_]{0,30}(\.[a-z][a-z0-9_]{0,30}){0,3}', d.entree or ''):
         raise ErreurDeclaration('entree : nom de module Python')
     if d.unite_propre and (d.uid != 0 or d.assouplir):
         raise ErreurDeclaration('unite_propre : service root (uid 0) seulement, sans « assouplir »')
@@ -102,6 +105,11 @@ def declarer(**k) -> Declaration:
             raise ErreurDeclaration(f'travail invalide : {n}')
     if len({t.fr for t in d.travaux.values()}) != len(d.travaux):
         raise ErreurDeclaration('deux travaux portent le même libellé')
+    if isinstance(d.actions_page, str) or not set(d.actions_page) <= set(d.actions) - {x for a in d.appelants.values() for x in a}:
+        raise ErreurDeclaration('actions_page : actions du service seulement')
+    for k, v in d.ecarts.items():
+        if not re.fullmatch(r'soft-reboot|[A-Za-z0-9_.-]{1,80}\.service', k) or not str(v).strip():
+            raise ErreurDeclaration(f'ecarts : soft-reboot ou unité de service, avec sa raison ({k!r})')
     if d.actions and d.op is None:
         raise ErreurDeclaration('actions déclarées sans « op »')
     if d.sante in d.coupure_garder:

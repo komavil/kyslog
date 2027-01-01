@@ -2629,7 +2629,7 @@ function ecranAlertes(app, ctx) {
   const L = () => (LANGUE === 'en' ? 'titre_en' : 'titre_fr');
   function problemes(l) {
     const z = $('#al-pb');
-    z.innerHTML = l.length ? `<div class="tbl-wrap"><table class="tbl"><tbody>${l.map(p => `<tr><td><span class="pill ${p.niveau === 'danger' ? 'pill-danger' : 'pill-warn'}">${esc(p.niveau)}</span></td>
+    z.innerHTML = l.length ? `<div class="tbl-wrap"><table class="tbl"><tbody>${l.map(p => `<tr><td><span class="pill ${['danger', 'crit', 'error'].includes(p.niveau) ? 'pill-danger' : 'pill-warn'}">${esc(p.niveau)}</span></td>
       <td>${esc(p[L()])}<br><span class="faible">${esc(t('al.depuis', { d: fmtDateHeure(dateEpoch(p.depuis)) }))}${p.envoye ? ' · ' + esc(t('al.envoye')) : ''}</span></td>
       <td class="num">${p.acquitte ? `<span class="faible">${esc(t('al.acquitte', { u: p.acquitte }))}</span>` : `<button type="button" class="btn btn-sm" data-ack="${esc(p.cle)}">${esc(t('al.acquitter'))}</button>`}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="vide">${esc(t('al.aucun'))}</div>`;

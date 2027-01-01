@@ -122,7 +122,8 @@ def test_s1_03_reset_admin_aussi_a_changer(env):
 
 def test_s1_03_service_sans_memoire_wx_ni_canal_vmware():
     s = unite(f'{NOM}.service')['Service']
-    assert s['MemoryDenyWriteExecute'] == 'yes'
+    if not D.unite_propre:                  # service root qui lance ses propres programmes
+        assert s['MemoryDenyWriteExecute'] == 'yes'
     caches = s['InaccessiblePaths'].split()
     assert '-/usr/bin/vmware-rpctool' in caches and '-/usr/lib/x86_64-linux-gnu/libguestlib.so.0' in caches
 
@@ -204,7 +205,7 @@ def test_s2_05_livrables_signes():
     b = _build()
     assert f'signer "$OUT/{NOM}_$V.manifeste"' in b and 'signer "$OUT/SHA256SUMS"' in b
     assert 'gpgv --keyring' in b and '"$OUT/SHA256SUMS.gpg"' in b
-    assert re.search(r'MemoryDenyWriteExecute=yes', b)       # durcissement contrôlé dans l'image (S1-03)
+    assert D.unite_propre or re.search(r'MemoryDenyWriteExecute=yes', b)       # durcissement contrôlé dans l'image (S1-03)
 
 
 def test_s2_05_script_toujours_valide():
@@ -248,12 +249,15 @@ def test_s1_06_compte_du_service_aussi_enferme_que_le_service(env, monkeypatch):
                 'ProtectKernelModules', 'ProtectKernelLogs', 'ProtectControlGroups', 'ProtectClock', 'ProtectHostname',
                 'RestrictSUIDSGID', 'RestrictNamespaces', 'RestrictRealtime', 'LockPersonality', 'SystemCallArchitectures',
                 'ProtectProc', 'PrivateIPC', 'MemoryDenyWriteExecute', 'NoExecPaths', 'UMask'):
-        if cle in D.assouplir:                             # écart du service : jamais étendu aux commandes de root
+        if D.unite_propre:                                 # service root : ses commandes restent enfermées, lui moins
+            assert props[cle] == {'ProtectSystem': 'strict', 'SystemCallArchitectures': 'native', 'ProtectProc': 'invisible', 'UMask': '0077',
+                                  'NoExecPaths': '/ -/usr/lib/klibc'}.get(cle, 'yes'), cle
+        elif cle in D.assouplir:                           # écart du service : jamais étendu aux commandes de root
             assert props[cle] == 'yes', cle
         else:
             assert props[cle] == svc[cle], cle
     # jamais plus large que le service : un complément de l'appli ne profite pas aux commandes de root
-    assert props['SystemCallFilter'] == '@system-service' == svc['SystemCallFilter'].split()[0]
+    assert props['SystemCallFilter'] == '@system-service' and (D.unite_propre or svc['SystemCallFilter'].split()[0] == '@system-service')
     # /tmp en propre même pendant l'arrêt, quand tmp.mount s'arrête déjà
     assert props['PrivateTmp'] == 'disconnected'
     assert props['PrivateNetwork'] == 'yes' and props['RestrictAddressFamilies'] == 'AF_UNIX' and props['ReadWritePaths'] == m.DONNEES_APP

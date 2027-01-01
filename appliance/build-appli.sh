@@ -22,6 +22,7 @@
 #         kyslog-<v>.ova                    VM EFI : disque système 8 Gio + disque de données 64 Gio (à la demande)
 #         kyslog-<v>-amd64.iso              installation EFI (serveur physique, Proxmox VE, Hyper-V, KVM, XCP-ng)
 #         kyslog-<v>-usb-amd64.img.xz       appliance complète sur clé USB
+#         kyslog-<v>-usb-arm64.img.xz       socle arm64 : ce seul livrable (Raspberry Pi), avec --formats usb
 #         SHA256SUMS(.gpg)
 # Entre les deux : paire (socle, appli) ajoutée à dist/appli-<v>/kyslog.paires par
 # appliance/socle-immuable/outils/paires.py, puis signée ; refus des livrables sans elle.

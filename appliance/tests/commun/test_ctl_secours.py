@@ -24,6 +24,8 @@ def nom_base() -> str:
         x = re.search(r'''base=.*?["'](\w+\.sqlite)["']''', f.read_text()) if f.is_file() else None
         if x:
             return x[1]
+    if D.tables_reglages:                                 # base de l'appli elle-même, nommée par la déclaration
+        return D.tables_reglages[0].split(':')[0]
     raise AssertionError('nom de la base introuvable')
 
 
@@ -131,7 +133,8 @@ def test_reglages_effaces_donnees_et_audit_gardes(tmp_path):
         f, t = x.split(':')
         c = sqlite3.connect(tmp_path / f)
         c.execute(f'CREATE TABLE IF NOT EXISTS {t} (cle)')
-        c.execute(f"INSERT INTO {t}(cle) VALUES('x')")
+        colonnes = [r[1] for r in c.execute(f'PRAGMA table_info({t})')]
+        c.execute(f"INSERT INTO {t}({', '.join(colonnes)}) VALUES({', '.join('1' * len(colonnes))})")
         c.commit()
         c.close()
     (tmp_path / 'secrets').mkdir(exist_ok=True)

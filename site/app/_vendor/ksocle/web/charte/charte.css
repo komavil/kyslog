@@ -174,8 +174,13 @@ tr.muet-long td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
 .specs { list-style: none; margin: 0; padding: 0; }
 .specs li { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line-soft); font-size: 13.5px; }
 .specs li:last-child { border-bottom: 0; }
-.specs .k { color: var(--text-2); }
+.specs .k { color: var(--text-2); min-width: 0; overflow-wrap: anywhere; }
 .specs .v { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {            /* valeur sous son libellé quand les deux ne tiennent pas sur une ligne */
+  .specs li { flex-wrap: wrap; gap: 4px 16px; }
+  .specs .v { margin-left: auto; min-width: 0; overflow-wrap: anywhere; }
+  .specs .pill { white-space: normal; }
+}
 .form-ligne { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
 .note { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border-radius: 2px; font-size: 13px; background: var(--info-bg); border: 1px solid var(--info-border); color: var(--text); margin: 12px 0 0; }
 .note .ico { color: var(--info); margin-top: 2px; }

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Page « Système immuable » de l'appliance : routes /api/v1/immuable/*, réservées
 aux administrateurs, qui relaient une liste fermée d'actions au moteur root de l'appliance (socket local
-/run/<appli>-socle/socle.sock, ksocle.appliance.agent). Hors appliance (conteneur Docker, développement), le
-socket n'existe pas : GET /api/v1/immuable répond {"actif": false} et le reste 404 ; l'interface masque l'entrée de
-menu.
+/run/<appli>-socle/socle.sock, ksocle.appliance.agent). Hors appliance (conteneur Docker, développement), <APPLI>_SOCLE_SOCK
+n'est pas posée : GET /api/v1/immuable répond {"actif": false} et le reste 404 ; l'interface masque l'entrée de
+menu. Sur l'appliance, moteur arrêté ou muet : 503 et alerte, jamais « hors appliance ».
 
 Actions sensibles (mise à jour, mise en service, redémarrage complet, bascule, nettoyage, réinstallation, accès système, réinitialisation, retour ou modification de la
 configuration, réglages qui affaiblissent un contrôle, mot de passe de l'appliance, actions propres à l'appli) :
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import socket
@@ -24,17 +25,20 @@ from fastapi.responses import FileResponse
 from ..admin import voies
 from ..admin.routes import langue
 
+log = logging.getLogger('socle.appliance')
+
 ENVOI_MAX = 3 << 30                 # fichiers d'une mise à jour : 3 Gio au plus chacun
 ENVOI_FICHIERS = 16                 # socle (5), appli (4), paires validées (2)
 ENVOI_RESERVE = 1 << 30             # place gardée libre sur le disque de données
+PEM_MAX = 100_001                   # un octet de plus que le moteur n'accepte : jamais un certificat tronqué en silence
 DELAI = {'config_garder': 180, 'config_remettre': 180, 'distantes_lister': 300, 'distante_lire': 180, 'distante_reprendre': 300,
          'integrite': 960, 'attester': 960, 'maj_verifier': 600, 'reinstaller': 1800, 'basculer': 120,
          'config_ecrire': 180, 'config_retour': 180, 'voie_decision': 960, 'maj_activer': 960}
 
 
-def refus(code: int, fr: str, en: str) -> HTTPException:
+def refus(code: int, fr: str, en: str, **k) -> HTTPException:
     """Refus de cette API dans la langue de l'interface (Accept-Language de la requête)."""
-    return HTTPException(code, en if langue() == 'en' else fr)
+    return HTTPException(code, en if langue() == 'en' else fr, **k)
 
 
 class Moteur:
@@ -45,7 +49,8 @@ class Moteur:
         self.chemin = chemin
 
     def actif(self) -> bool:
-        return bool(self.chemin) and os.path.exists(self.chemin)
+        """Sur une appliance, que le moteur réponde ou non."""
+        return bool(self.chemin)
 
     def appeler(self, action: str, **args):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -60,7 +65,7 @@ class Moteur:
                     break
                 b += x
         except OSError as e:
-            raise refus(503, f'moteur du système immuable injoignable : {e}', f'immutable system engine unreachable: {e}') from None
+            raise refus(503, f'moteur du système immuable injoignable : {e}', f'immutable system engine unreachable: {e}', headers={'Retry-After': '10'}) from None
         finally:
             s.close()
         try:
@@ -70,6 +75,40 @@ class Moteur:
         if not r.get('ok'):
             raise HTTPException(409, str(r.get('error') or ('rejected' if langue() == 'en' else 'refusé'))[:2000])
         return r.get('result')
+
+
+NIVEAUX = {'danger': 'crit', 'warning': 'warn'}          # « info » : page Système immuable seulement
+TITRES_ALERTES = {'immuable': ('{titre} : {message}', '{titre_en}: {message_en}'),
+                  'immuable.moteur': ('Moteur du système immuable muet : ses alertes ne sont plus à jour',
+                                      'Immutable system engine not answering: its alerts are no longer up to date')}
+
+
+def relais_alertes(moteur: Moteur):
+    """Source de la page Alertes (et de l'e-mail) : alertes gardées par le moteur root. Une alerte répétée garde la même clé (un
+    seul e-mail) ; plus grave, elle en change. Moteur muet une fois (il redémarre) : dernières alertes connues ; deux : signalé."""
+    vues, echecs = [], 0
+
+    def source() -> list[dict]:
+        nonlocal vues, echecs
+        if not moteur.actif():
+            return []
+        try:
+            d = moteur.appeler('alertes')
+            vues = [_probleme(c, a) for c, a in (d or {}).items() if a.get('niveau') in NIVEAUX]
+            echecs = 0
+        except (HTTPException, AttributeError, OSError) as e:
+            log.warning('alertes du moteur illisibles : %s', getattr(e, 'detail', e))
+            echecs += 1
+        return vues + ([{'cle': 'immuable-moteur', 'niveau': 'crit', 'code': 'immuable.moteur', 'params': {}}] if echecs > 1 else [])
+    return source
+
+
+def _probleme(code: str, a: dict) -> dict:
+    def ligne(k: str, defaut: str) -> str:
+        return ' '.join(str(a.get(k) or defaut).split())[:500]
+    titre, message = ligne('titre', code), ligne('message', '')
+    return {'cle': f'immuable-{code}-{a["niveau"]}', 'niveau': NIVEAUX[a['niveau']], 'code': 'immuable',
+            'params': {'titre': titre, 'titre_en': ligne('titre_en', titre), 'message': message, 'message_en': ligne('message_en', message)}}
 
 
 def installer(app, socle, nom: str) -> Moteur:
@@ -96,7 +135,10 @@ def installer(app, socle, nom: str) -> Moteur:
         if not moteur.actif():
             return None
         if 'version' not in vu:
-            images = ((moteur.appeler('etat') or {}).get('deux_images') or {}).get('images') or []
+            try:
+                images = ((moteur.appeler('etat') or {}).get('deux_images') or {}).get('images') or []
+            except HTTPException:                            # moteur muet : dit par les alertes, la page Sécurité reste lisible
+                return None
             vu['version'] = next((x.get('version') for x in images if x.get('couche') == 'socle'), None)
         if not vu['version']:
             return None
@@ -104,6 +146,9 @@ def installer(app, socle, nom: str) -> Moteur:
                 'datee': vu.get('datee')}
 
     socle.securite.socle = ligne_socle
+    for k, v in TITRES_ALERTES.items():
+        socle.alertes.titres.setdefault(k, v)
+    socle.alertes.sources.append(relais_alertes(moteur))
 
     def ident(request: Request):
         return request.state.identite
@@ -345,6 +390,27 @@ def installer(app, socle, nom: str) -> Moteur:
         c = await corps(request)
         return await appel(request, 'cles_ssh', 'acces.cles', cles=c.get('cles') or [], confirmation=confirmation(request, c))
 
+    @route('GET', '/api/v1/immuable/certificat')
+    async def certificat(request: Request):
+        return await appel(request, 'certificat_lire')
+
+    @route('POST', '/api/v1/immuable/certificat')
+    async def certificat_importer(request: Request):
+        """Certificat et clé PEM, écrits par root ; le service est relancé pour le servir."""
+        c = await corps(request)
+        return await appel(request, 'certificat_importer', 'certificat.importer', certificat=str(c.get('certificat') or '')[:PEM_MAX],
+                           cle=str(c.get('cle') or '')[:PEM_MAX], confirmation=confirmation(request, c))
+
+    @route('POST', '/api/v1/immuable/certificat/autosigne')
+    async def certificat_refaire(request: Request):
+        c = await corps(request)
+        return await appel(request, 'certificat_refaire', 'certificat.refaire', confirmation=confirmation(request, c))
+
+    @route('POST', '/api/v1/immuable/eteindre')
+    async def eteindre(request: Request):
+        c = await corps(request)
+        return await appel(request, 'eteindre', 'eteindre', forcer=c.get('forcer') is True, confirmation=confirmation(request, c))
+
     @route('POST', '/api/v1/immuable/reinitialiser')
     async def reinitialiser(request: Request):
         c = await corps(request)
@@ -369,10 +435,10 @@ def installer(app, socle, nom: str) -> Moteur:
 
     @route('POST', '/api/v1/immuable/propre/{action}')
     async def propre(request: Request, action: str):
-        """Action propre à l'appli (« actions » de sa déclaration, ex. jeton des scanners de kisk), confirmée."""
+        """Action propre à l'appli, ouverte à la page par `actions_page` de sa déclaration, confirmée."""
         if not re.fullmatch(r'[a-z][a-z_]{0,39}', action):
             raise refus(400, 'action invalide', 'invalid action')
-        # seulement les actions que le moteur déclare propres à l'appli : jamais un relais vers ses autres actions
+        # seulement `actions_page` : jamais un relais vers les autres actions du moteur ni vers celles que le service garde pour lui
         # (revue de sécurité S1-05)
         if not moteur.actif():
             raise refus(404, 'appliance immuable seulement', 'immutable appliance only')

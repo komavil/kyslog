@@ -59,6 +59,10 @@ def app_conf() -> dict:
     return out
 
 
+A_CHAUD = 'services' in app_conf().get('SOCLE_VOIES', '').split()       # l'appli peut être remplacée sans rien redémarrer d'autre
+a_chaud_seul = pytest.mark.skipif(not A_CHAUD, reason='pas de voie « services »')
+
+
 def _unites() -> Path:
     """Unités de l'image : celles que ksocle fabrique, et les compléments de l'appli (appliance/systemd)."""
     d = Path(tempfile.mkdtemp(prefix='unites-'))
@@ -131,10 +135,11 @@ def env(tmp_path, monkeypatch):
                  'ZONEINFO': str(zi)}.items():
         monkeypatch.setenv(f'SOCLE_APPLI_{k}', v)
     # chemins et socle lus à l'import : modules neufs à chaque essai, la déclaration reste
-    for mod in [x for x in sys.modules if x.startswith('ksocle.appliance.')]:
-        del sys.modules[mod]
-        if hasattr(sys.modules['ksocle.appliance'], mod.rsplit('.', 1)[1]):
-            delattr(sys.modules['ksocle.appliance'], mod.rsplit('.', 1)[1])
+    for paquet in ('ksocle.appliance', PAQUET):              # modules de la déclaration : ils prennent le moteur à leur import
+        for mod in [x for x in sys.modules if x.startswith(f'{paquet}.')]:
+            del sys.modules[mod]
+            if hasattr(sys.modules[paquet], mod.rsplit('.', 1)[1]):
+                delattr(sys.modules[paquet], mod.rsplit('.', 1)[1])
     m = module('moteur')
     m._mod = s
     m.journaux = []
@@ -576,7 +581,24 @@ def test_app_conf():
         assert cmd[0] == f'/usr/sbin/{NOM}-ctl' and len(cmd) == 2 and f"cmd == '{cmd[1]}'" in ctl, k
 
 
+def _unite_propre():
+    """Service dont l'appli écrit l'unité (root, montages, périphériques) : tout ce que le moteur et le socle attendent d'elle."""
+    u, t = unite(f'{NOM}.service'), texte_unite(f'{NOM}.service')
+    s = u['Service']
+    assert s.get('User', 'root') == COMPTE and s['NoNewPrivileges'] == s['ProtectHome'] == s['PrivateTmp'] == s['LockPersonality'] == 'yes'
+    assert s['ExecStart'].split()[:3] == ['/usr/bin/python3', '-P', '-s'] and re.search(rf'--port {D.port_https}\b', s['ExecStart'])
+    assert s['EnvironmentFile'] == f'/run/{NOM}-env/{NOM}.env' and 'EnvironmentFile=/etc' not in t
+    for v in (f'{N}_APPLIANCE=1', f'{N}_SCEAU_SOCK=/run/{NOM}-socle/socle.sock', f'{N}_PAUSE=/run/{NOM}-socle/pause.json', f'{N}_CLE_SESSION=/run/{NOM}/session.key'):
+        assert re.search(rf'(?m)^Environment={re.escape(v)}$', t), v
+    assert {f'{NOM}-premier.service', 'nftables.service'} <= set(u['Unit']['Requires'].split())
+    assert {'socle-config-arret.service', *(f'{NOM}-{x}.service' for x in ('premier', 'socle', 'coupure'))} <= set(u['Unit']['After'].split())
+    assert u['Unit']['OnFailure'] == f'{NOM}-echec.service'
+
+
 def test_unites_systemd():
+    if D.unite_propre:
+        _unite_propre()
+        return _unites_du_moteur()
     s = unite(f'{NOM}.service')['Service']
     assert s['User'] == COMPTE and s['Group'] == COMPTE
     for k, v in (('NoNewPrivileges', 'yes'), ('ProtectSystem', 'strict'), ('CapabilityBoundingSet', ''),
@@ -590,6 +612,7 @@ def test_unites_systemd():
         assert s['SystemCallFilter'].split()[0] == '@system-service' and '~' not in s['SystemCallFilter']
     # page Sécurité : dpkg-query lance l'inventaire des paquets du système ; aucun shell, klibc compris
     ex = set(s['ExecPaths'].split())
+    assert '/lib64' not in ex          # absent de Debian arm64 : sans « - », systemd refuserait de lancer le service
     if 'ExecPaths' in D.assouplir:
         assert '/' not in ex and not any(x.startswith(('/var', '/run', '/tmp', '/etc')) for x in ex)
         return _autres_unites()
@@ -604,6 +627,10 @@ def _autres_unites():
     assert f'--port {D.port_https}' in s['ExecStart'] and '--ssl-certfile' in s['ExecStart']
     assert '--workers 1' in s['ExecStart']
     assert set(s['ReadWritePaths'].split()) == {f'/var/lib/{NOM}/data', f'/var/lib/{NOM}/maj'}
+    _unites_du_moteur()
+
+
+def _unites_du_moteur():
     c = unite(f'{NOM}-socle-config.service')
     assert c['Unit']['DefaultDependencies'] == 'no' and 'sysinit.target' in c['Unit']['Before']
     assert {'socle-console-reprise.service', 'socle-config-choix.service'} <= set(c['Unit']['After'].split())
@@ -616,19 +643,31 @@ def _autres_unites():
 
 
 def test_uid_fixe_identique_partout():
-    su = (APPLIANCE / 'sysusers.d' / f'{NOM}.conf').read_text()
+    # « 00- » devant : avant ceux des paquets Debian ; deux fichiers quand d'autres comptes que celui du service ont leur numéro
+    fichiers = sorted((APPLIANCE / 'sysusers.d').glob('*.conf'), key=lambda f: len(f.name))
+    assert fichiers and {f.name for f in fichiers} <= {f'{NOM}.conf', f'00-{NOM}.conf'}
+    fichier = fichiers[0]
+    su = fichier.read_text()
     if D.uid == 0:
-        assert not re.search(r'^u ', su, re.M)                    # service root : aucun compte
+        # service root : aucun compte à lui ; ceux des paquets Debian, à numéro fixe et sans shell
+        assert not re.search(rf'^[ug] {NOM}\b', su, re.M)
+        for c in re.findall(r'^u .*$', su, re.M):
+            assert D.unite_propre and re.fullmatch(r'u \w+ [1-9]\d{2}:\d+ "[^"]*" \S+ /usr/sbin/nologin', c), c
         return
     assert re.search(rf'^g {NOM} {D.uid}$', su, re.M) and re.search(rf'^u {NOM} {D.uid}:{D.uid} ', su, re.M)
     assert len(re.findall(r'^u ', su, re.M)) == 1                 # le compte du service seulement : accès système = root
-    assert f'"{D.uid}:{D.uid}"' in (APPLIANCE / 'build-appli.sh').read_text()
+    assert re.search(rf'= "?{D.uid}:{D.uid}"? \]', (APPLIANCE / 'build-appli.sh').read_text())
     cs = (APPLIANCE / 'configurer-systeme.sh').read_text()
-    assert 'useradd' not in cs and 'groupadd' not in cs and f'systemd-sysusers /usr/lib/sysusers.d/{NOM}.conf' in cs
+    assert 'useradd' not in cs and 'groupadd' not in cs and f'systemd-sysusers /usr/lib/sysusers.d/{fichier.name}' in cs
 
 
 def test_pare_feu_redirections():
     t = (APPLIANCE / 'nftables.conf').read_text()
+    if not D.redirections:                                        # ports servis en direct (service root)
+        assert D.uid == 0 and 'type nat' not in t and t.count('policy drop;') == 2
+        ouverts = re.findall(r'^\s*(?:tcp|udp) dport (.*) accept', t, re.M)
+        assert ouverts == [f'{{ {D.port_https} }}'], ouverts
+        return
     assert 'policy drop;' in t and 'type nat hook prerouting' in t
     for (proto, public), interne in D.redirections.items():
         assert f'{proto} dport {public} redirect to :{interne}' in t

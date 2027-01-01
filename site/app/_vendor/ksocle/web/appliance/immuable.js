@@ -74,6 +74,11 @@ Object.assign(I18N.fr, {
   'im.reseaux': 'Réseaux autorisés en SSH, séparés par des virgules (vide : tous)',
   'im.cles': 'Clés SSH de root', 'im.cles_aucune': 'aucune : mot de passe seulement', 'im.cles_changer': 'Changer les clés SSH', 'im.cles_champ': 'Clés publiques, une par ligne', 'im.cles_aide': 'Cette liste remplace la précédente ; vide, elle retire toutes les clés. Clés ed25519, ecdsa, ou rsa de 3072 bits au moins, sans option.',
   'im.b_acces': 'Accès système ouvert ({q})', 'im.b_ssh_actif': 'SSH actif', 'im.b_voir': 'Voir',
+  'im.crt': 'Certificat HTTPS', 'im.crt_aide': 'Certificat présenté par cette interface. Le remplacer relance l\'interface quelques secondes ; un travail en cours n\'est jamais interrompu.',
+  'im.crt_sujet': 'Sujet', 'im.crt_emetteur': 'Émetteur', 'im.crt_autosigne': 'autosigné', 'im.crt_noms': 'Noms et adresses', 'im.crt_fin': 'Expire le', 'im.crt_expire': 'expiré', 'im.crt_sha': 'Empreinte SHA-256', 'im.crt_absent': 'illisible',
+  'im.crt_importer': 'Importer un certificat', 'im.crt_refaire': 'Refaire un certificat autosigné', 'im.crt_pem': 'Certificat (PEM), suivi des intermédiaires', 'im.crt_cle': 'Clé privée (PEM), sans phrase de passe',
+  'im.crt_fait': 'Certificat remplacé : l\'interface redémarre, recharger la page dans quelques secondes.', 'im.crt_meme': 'Ce certificat est déjà en service.',
+  'im.eteindre': 'Éteindre la machine', 'im.eteindre_aide': 'L\'interface ne répondra plus : la machine se rallume depuis l\'hyperviseur, sa carte de gestion ou son bouton.', 'im.eteindre_forcer': 'Interrompre ce qui est en cours', 'im.eteindre_lance': 'Extinction demandée : la machine s\'arrête.',
   'im.reinit': 'Réinitialiser l\'appliance', 'im.reinit_aide': 'La configuration est d\'abord sauvegardée, puis la machine redémarre et reprend comme à la première mise en service. Pour retirer aussi les images, réinstaller depuis l\'ISO.',
   'im.reinit_reglages': 'Effacer les réglages', 'im.reinit_reglages_aide': 'Réglages, comptes, certificat et clés d\'accès effacés ; les données de {a} et son journal d\'audit sont gardés.',
   'im.reinit_donnees': 'Effacer réglages et données', 'im.reinit_donnees_aide': 'Tout ce que contient le disque de données de {a} est effacé, sans retour possible.',
@@ -178,6 +183,11 @@ Object.assign(I18N.en, {
   'im.reseaux': 'Networks allowed over SSH, comma-separated (empty: all)',
   'im.cles': 'SSH keys of root', 'im.cles_aucune': 'none: password only', 'im.cles_changer': 'Change the SSH keys', 'im.cles_champ': 'Public keys, one per line', 'im.cles_aide': 'This list replaces the previous one; when empty, it removes every key. Keys: ed25519, ecdsa, or rsa of at least 3072 bits, without options.',
   'im.b_acces': 'System access open ({q})', 'im.b_ssh_actif': 'SSH active', 'im.b_voir': 'View',
+  'im.crt': 'HTTPS certificate', 'im.crt_aide': 'Certificate presented by this interface. Replacing it restarts the interface for a few seconds; running work is never interrupted.',
+  'im.crt_sujet': 'Subject', 'im.crt_emetteur': 'Issuer', 'im.crt_autosigne': 'self-signed', 'im.crt_noms': 'Names and addresses', 'im.crt_fin': 'Expires on', 'im.crt_expire': 'expired', 'im.crt_sha': 'SHA-256 fingerprint', 'im.crt_absent': 'unreadable',
+  'im.crt_importer': 'Import a certificate', 'im.crt_refaire': 'Make a new self-signed certificate', 'im.crt_pem': 'Certificate (PEM), followed by the intermediates', 'im.crt_cle': 'Private key (PEM), without a passphrase',
+  'im.crt_fait': 'Certificate replaced: the interface is restarting, reload the page in a few seconds.', 'im.crt_meme': 'This certificate is already in use.',
+  'im.eteindre': 'Shut down the machine', 'im.eteindre_aide': 'The interface will stop answering: the machine is turned on again from the hypervisor, its management card or its button.', 'im.eteindre_forcer': 'Interrupt what is running', 'im.eteindre_lance': 'Shutdown requested: the machine is stopping.',
   'im.reinit': 'Reset the appliance', 'im.reinit_aide': 'The configuration is backed up first, then the machine restarts as for its first start. To remove the images as well, reinstall from the ISO.',
   'im.reinit_reglages': 'Erase the settings', 'im.reinit_reglages_aide': 'Settings, accounts, certificate and access keys are erased; the data of {a} and its audit log are kept.',
   'im.reinit_donnees': 'Erase settings and data', 'im.reinit_donnees_aide': 'Everything on the data disk of {a} is erased and cannot be recovered.',
@@ -467,6 +477,39 @@ function imBandeauAcces(a) {
   return `${ICA.alerte}<span class="txt"><b>${esc(a.ssh ? t('im.b_ssh_actif') : t('im.b_acces', { q: t('im.acces_console') }))}</b> ${esc(imAccesEtat(a))}</span><a class="btn btn-sm" href="#/immuable">${esc(t('im.b_voir'))}</a>`;
 }
 
+/* certificat HTTPS présenté par l'interface : {} s'il est illisible */
+function imCertificat(c) {
+  const l = (k, v) => `<li><span class="k">${esc(t(k))}</span><span class="v">${v}</span></li>`;
+  const fin = new Date(String(c.fin || '').replace(' ', 'T')), perime = fin.getTime() < Date.now();
+  const corps = c.sha256 ? l('im.crt_sujet', esc(c.sujet)) + l('im.crt_emetteur', c.autosigne ? imPill(t('im.crt_autosigne'), 'warn') : esc(c.emetteur))
+    + l('im.crt_noms', (c.noms || []).map(x => `<span class="mono">${esc(x)}</span>`).join('<br>') || '—')
+    + l('im.crt_fin', `${esc(isNaN(fin) ? c.fin : fmtDateHeure(fin))}${perime ? ` ${imPill(t('im.crt_expire'), 'danger')}` : ''}`)
+    + l('im.crt_sha', `<span class="mono im-sha">${esc(c.sha256).replace(/:/g, ':<wbr>')}</span>`)
+    : l('im.crt_sujet', imPill(t('im.crt_absent'), 'danger'));
+  return `${imNote(t('im.crt_aide'))}<ul class="specs">${corps}</ul>
+    <div class="btn-ligne"><button type="button" class="btn" data-crt="importer">${esc(t('im.crt_importer'))}</button><button type="button" class="btn btn-ghost" data-crt="refaire">${esc(t('im.crt_refaire'))}</button></div>`;
+}
+async function imGesteCertificat(geste) {
+  const importer = geste === 'importer', zone = (id, k) => `<div class="champ"><label for="${id}">${esc(t(k))}</label><textarea class="input mono zone-pem" id="${id}" rows="4" spellcheck="false" autocomplete="off" required></textarea></div>`;
+  const c = await confirmationImmuable(t(`im.crt_${geste}`), importer ? zone('im-crt-c', 'im.crt_pem') + zone('im-crt-k', 'im.crt_cle') : '');
+  if (!c) return;
+  const body = { machine: c.machine, secret: c.secret };
+  if (importer) Object.assign(body, { certificat: $('#im-crt-c', c.form).value, cle: $('#im-crt-k', c.form).value });
+  try {
+    const r = await api(`/api/v1/immuable/certificat${importer ? '' : '/autosigne'}`, { method: 'POST', body });
+    toast(t(r.change ? 'im.crt_fait' : 'im.crt_meme'));
+  } catch (ex) { toast(texteRefus(ex), true); }
+}
+
+async function imEteindre() {
+  const c = await confirmationImmuable(t('im.eteindre'), `<label class="case"><input type="checkbox" id="im-et-f"> ${esc(t('im.eteindre_forcer'))}</label>`);
+  if (!c) return;
+  try {
+    await api('/api/v1/immuable/eteindre', { method: 'POST', body: { machine: c.machine, secret: c.secret, forcer: $('#im-et-f', c.form).checked } });
+    toast(t('im.eteindre_lance'));
+  } catch (ex) { toast(texteRefus(ex), true); }
+}
+
 function ecranImmuable(app, ctx) {
   app.innerHTML = `${entetePage(t('im.titre'))}<div id="im-zone">${htmlChargement()}</div>`;
   const zone = () => $('#im-zone');
@@ -479,12 +522,12 @@ function ecranImmuable(app, ctx) {
     if (!ctx.actif()) return;
     if (!e.actif) { zone().innerHTML = imNote(t('im.inactif')); return; }
     IMMUABLE.hote = e.hostname || '';
-    const [cfg, maj] = await Promise.all([api('/api/v1/immuable/config').catch(() => null), api('/api/v1/immuable/maj').catch(() => ({}))]);
+    const [cfg, maj, crt] = await Promise.all([api('/api/v1/immuable/config').catch(() => null), api('/api/v1/immuable/maj').catch(() => ({})), api('/api/v1/immuable/certificat').catch(() => ({}))]);
     if (!ctx.actif()) return;
-    rendre(e, cfg, maj);
+    rendre(e, cfg, maj, crt || {});
     releve();
   }
-  function rendre(e, cfg, maj) {
+  function rendre(e, cfg, maj, crt) {
     const ligne = (k, v) => `<li><span class="k">${esc(t(k))}</span><span class="v">${v}</span></li>`;
     const d2 = e.deux_images || null;
     const bloque = maj.etat === 'active' || !!e.maj_en_cours || !!(d2 && (d2.socle_seul || (d2.en_attente || []).length));
@@ -546,7 +589,9 @@ function ecranImmuable(app, ctx) {
           <div class="champ"><label for="im-nv">${esc(t('im.mdp_nouveau'))}</label><input class="input" id="im-nv" type="password" autocomplete="new-password" minlength="12"></div>
           <div class="btn-ligne"><button type="button" class="btn" id="im-mdp">${esc(t('im.enregistrer'))}</button></div>`)}
       </div>
+      ${imCarte('cle', t('im.crt'), imCertificat(crt))}
       ${IMMUABLE_CARTES.filter(k => k.si(e)).map(k => k.html(e)).join('')}
+      ${imCarte('alerte', t('im.eteindre'), `${imNote(t('im.eteindre_aide'))}<div class="btn-ligne"><button type="button" class="btn btn-danger-plein" data-eteindre="1">${esc(t('im.eteindre'))}</button></div>`)}
       ${imCarte('alerte', t('im.reinit'), `${imNote(t('im.reinit_aide'))}<ul class="specs">${['reglages', 'donnees'].map(c => `<li><span class="k">${esc(t(`im.reinit_${c}_aide`, { a: SOCLE.appli }))}</span><span class="v"><button type="button" class="btn btn-danger-plein" data-reinit="${c}">${esc(t(`im.reinit_${c}`))}</button></span></li>`).join('')}</ul>`)}
       ${e.secours ? imCarte('telecharger', t('im.reinstaller'), `${imNote(t('im.reinstaller_aide'))}<div id="im-disques">${htmlChargement()}</div>`) : ''}`;
     // panneau gardé tel quel : une progression et le clavier survivent au rafraîchissement
@@ -578,6 +623,8 @@ function ecranImmuable(app, ctx) {
       if (b.dataset.acq && b.dataset.danger) { await actionConfirmee(t('im.acquitter'), `/api/v1/immuable/alertes/${encodeURIComponent(b.dataset.acq)}/acquitter`); charger(); return; }
       if (b.dataset.acq) { await executer(b, () => api(`/api/v1/immuable/alertes/${encodeURIComponent(b.dataset.acq)}/acquitter`, { method: 'POST', body: {} })).catch(ex => toast(texteRefus(ex), true)); charger(); }
       if (b.dataset.acces) { if (await imGesteAcces(b.dataset.acces, b)) { charger(); suivreAcces(); } return; }
+      if (b.dataset.eteindre) { await imEteindre(); return; }
+      if (b.dataset.crt) { await imGesteCertificat(b.dataset.crt); return; }
       if (b.dataset.reinit) {
         if (await actionConfirmee(t(`im.reinit_${b.dataset.reinit}`), '/api/v1/immuable/reinitialiser', { choix: b.dataset.reinit })) toast(t('im.reinit_lance'));
         return;

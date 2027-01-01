@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 ICI = Path(__file__).resolve().parent
-MOTEUR = ('moteur', 'premier', 'voie', 'agent', 'ctl', 'cycle', 'formats', 'unites')
+MOTEUR = ('moteur', 'premier', 'voie', 'agent', 'ctl', 'cycle', 'formats', 'unites', 'certificat')
 CROCHETS = {'SOCLE_SAIN': 'socle-sain', 'SOCLE_ALERTE': 'socle-alerte', 'SOCLE_NETTOYAGE_PRET': 'socle-nettoyage-pret',
             'SOCLE_VOIE_PRETE': 'socle-voie-prete', 'SOCLE_INSTALLATION_QUESTIONS': 'socle-installation',
             'SOCLE_INSTALLATION_AUTO': 'socle-installation-auto', 'SOCLE_CONSOLE': 'socle-console',

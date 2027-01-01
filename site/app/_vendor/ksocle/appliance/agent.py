@@ -25,6 +25,7 @@ import threading
 import time
 
 from . import moteur as m
+from . import voie
 
 VERROU = threading.Lock()
 VERROU_LONG = threading.Lock()
@@ -155,5 +156,6 @@ def servir():
         autre = ouvrir(m.sock_appelant(uid), uid, (0, uid), CONNEXIONS_APPELANT)
         threading.Thread(target=autre.serve_forever, daemon=True, name=f'appelant-{uid}').start()
     srv = ouvrir(m.SOCK, m.GID, (0, m.UID))
+    threading.Thread(target=voie.suivre_essai, daemon=True, name='essai').start()
     print(f'{m.NOM}-socle : prêt ({m.SOCK})', flush=True)
     srv.serve_forever()

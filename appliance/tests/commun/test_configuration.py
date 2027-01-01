@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -48,6 +49,28 @@ def confirme(m, s):
     m.confirmation_definir('un-mot-de-passe-long', 'test')
     s.VERIFICATEUR = m.verificateur
     return {'confirmation': dict(CONF), 'auteur': 'adm'}
+
+
+# ============================================================================================== adresse annoncée
+IP_ADDR = """2: ens192    inet 192.0.2.60/24 brd 192.0.2.255 scope global ens192\\       valid_lft forever preferred_lft forever
+3: ens224    inet 198.51.100.9/24 metric 1024 brd 198.51.100.255 scope global dynamic ens224\\       valid_lft 7000sec preferred_lft 7000sec
+2: ens192    inet 192.0.2.20/24 metric 1024 brd 192.0.2.255 scope global dynamic ens192\\       valid_lft 7000sec preferred_lft 7000sec
+4: ens192.30@ens192    inet 203.0.113.7/24 metric 1024 brd 203.0.113.255 scope global dynamic ens192.30\\       valid_lft 9sec preferred_lft 9sec
+"""
+
+
+@pytest.mark.parametrize('interfaces, vu, attendu', [
+    ([{'carte': 'ens192', 'vlan': 0, 'mode': 'dhcp', 'adresse': ''}], IP_ADDR, '192.0.2.20'),          # pas l'adresse posée par l'appli
+    ([{'carte': 'ens192', 'vlan': 30, 'mode': 'dhcp', 'adresse': ''}], IP_ADDR, '203.0.113.7'),
+    ([{'carte': 'absente', 'vlan': 0, 'mode': 'dhcp', 'adresse': ''}], IP_ADDR, '198.51.100.9'),
+    ([{'carte': 'ens192', 'vlan': 0, 'mode': 'dhcp', 'adresse': ''}], IP_ADDR.splitlines()[0], '192.0.2.60'),    # bail sans fin
+    ([{'carte': 'ens192', 'vlan': 0, 'mode': 'dhcp', 'adresse': ''}], '', None),
+    (FIXE['interfaces'], IP_ADDR.replace('192.0.2.20', '192.0.2.99'), '192.0.2.20')])
+def test_adresse_annoncee(env, monkeypatch, interfaces, vu, attendu):  # noqa: F811
+    m, _, _ = env
+    monkeypatch.setattr(m.FORMAT, 'identite', lambda d: {'interfaces': interfaces})
+    monkeypatch.setattr(m, '_run', lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 0, vu, ''))
+    assert m.adresse_courante({}, 0) == attendu
 
 
 # ============================================================================================== démarrages
@@ -298,10 +321,19 @@ def test_coupure_meme_reglage_des_deux_cotes(env):  # noqa: F811
     assert e[f'{N}_COUPURE_PORTS'] == ('' if D.coupure_garder else str(D.port_https))
 
 
+def boucles_lancees() -> set[str]:
+    """Boucles de ksocle.admin lancées et relancées par l'appli : relancee(socle.maj.boucle), ou relancee(b.boucle) for b in (…)."""
+    src = '\n'.join(p.read_text(encoding='utf-8') for p in CODE.rglob('*.py') if '_vendor' not in p.parts)
+    out = set(re.findall(r'\brelancee\((?:\w+\.)*(\w+)\.boucle\)', src))
+    for m in re.finditer(r'\brelancee\((\w+)(\.boucle)?\)[^\n]*?\bfor \1 in \(([^)]*)\)', src):
+        noms = [x.strip() for x in m[3].split(',') if x.strip()]
+        out |= {x.removesuffix('.boucle').rsplit('.', 1)[-1] for x in noms if m[2] or x.endswith('.boucle')}
+    return out
+
+
 def test_coupure_surveillee_par_l_appli():
     """Sans cette boucle, l'option de la page Sécurité s'activerait sans que rien ne surveille."""
-    src = ''.join(p.read_text(encoding='utf-8') for p in CODE.glob('*.py'))
-    assert 'coupure.boucle' in src and 'securite.boucle' in src
+    assert {'coupure', 'securite'} <= boucles_lancees()
 
 
 def test_unites_fabriquees_a_la_construction(tmp_path, capsys):
@@ -309,7 +341,8 @@ def test_unites_fabriquees_a_la_construction(tmp_path, capsys):
     assert unites.ecrire(str(tmp_path)) == 0
     actives = capsys.readouterr().out.split()
     assert {f'{NOM}.service', f'{NOM}-premier.service', f'{NOM}-coupure.path'} <= set(actives)
-    assert all((tmp_path / u).is_file() for u in actives)
+    # unité écrite par l'appli : activée avec les autres, jamais remplacée par la commune
+    assert {u for u in actives if not (tmp_path / u).is_file()} == ({f'{NOM}.service'} if D.unite_propre else set())
     for p in tmp_path.iterdir():
         assert 'EnvironmentFile=/etc' not in p.read_text(), p.name
     assert texte_unite(f'{NOM}.service').count('ExecStart=') == 1

@@ -6,7 +6,9 @@ des deux ne coupe un travail au milieu. Ces fichiers n'autorisent et n'interdise
 du service.
 
 Dans l'autre sens, le moteur root pose une pause (<APPLI>_PAUSE, /run) juste avant la bascule : aucun nouveau travail ne
-démarre, l'API répond 503 et les tâches de fond sautent leur tour. La pause expire seule. Hors appliance : sans effet."""
+démarre, l'API répond 503 et les tâches de fond sautent leur tour. La pause expire seule. Même chose, par essai.json à côté,
+tant que la version démarrée n'est pas confirmée : aucun travail ne change les données avec une version qui sera peut-être
+abandonnée. Hors appliance : sans effet."""
 import contextlib
 import contextvars
 import itertools
@@ -23,7 +25,7 @@ PAS = 5.0                                # secondes entre deux preuves d'avancem
 _dossier: Path | None = None
 _pause = ""
 _numeros = itertools.count(1)
-_dedans = contextvars.ContextVar("travail", default=False)       # travail lancé par un autre travail : jamais refusé
+_dedans = contextvars.ContextVar("travail", default=None)        # travail ouvert autour de ce code : ce qu'il lance n'est jamais refusé
 MESSAGE = ("Mise en service d'une mise à jour : réessayer dans quelques minutes",
            "An update is being put into service: try again in a few minutes")
 
@@ -57,10 +59,13 @@ def surveiller(nom: str) -> None:
 
 
 def en_pause() -> bool:
-    if not _pause:
-        return False
+    """Mise en service en cours, ou version démarrée pas encore confirmée."""
+    return bool(_pause) and (_posee(_pause) or _posee(os.path.join(os.path.dirname(_pause), "essai.json")))
+
+
+def _posee(chemin: str) -> bool:
     try:
-        with open(_pause, encoding="utf-8") as f:
+        with open(chemin, encoding="utf-8") as f:
             return time.clock_gettime(time.CLOCK_BOOTTIME) < float(json.loads(f.read(4096))["fin"])
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -68,10 +73,18 @@ def en_pause() -> bool:
 
 def exiger() -> None:
     """Refus clair (503) pendant une mise en service, sauf pour la suite d'un travail déjà commencé."""
-    if en_pause() and not _dedans.get():
+    if en_pause() and _autour() is None:
         from ..admin.messages import MESSAGES, Refus
         MESSAGES.setdefault("travaux.pause", MESSAGE)
         raise Refus(503, "travaux.pause")
+
+
+def _autour():
+    """Travail encore ouvert dont ce code fait partie. Un travail fermé ailleurs (autre fil) ne couvre plus rien."""
+    t = _dedans.get()
+    while t is not None and not t.ouvert:
+        t = t.parent
+    return t
 
 
 class Travail:
@@ -79,6 +92,7 @@ class Travail:
 
     def __init__(self, fichier=None):
         self._fichier, self._vu = fichier, 0.0
+        self.ouvert, self.parent = True, _autour()
 
     def avance(self) -> None:
         """Preuve d'avancement (octets copiés, étape franchie, jamais un simple tour d'attente) : `duree` repart de là."""
@@ -89,6 +103,7 @@ class Travail:
                 os.utime(self._fichier)
 
     def fermer(self) -> None:
+        self.ouvert = False
         f, self._fichier = self._fichier, None
         if f is not None:
             with contextlib.suppress(OSError):
@@ -126,14 +141,15 @@ def ouvrir(nom: str, suite: bool = False, annonce_exigee: bool = False) -> Trava
 
 @contextlib.contextmanager
 def en_cours(nom: str, suite: bool = False):
-    """`with en_cours("audit"):`"""
+    """`with en_cours("audit"):` ; un générateur peut le fermer dans un autre fil que celui qui l'a ouvert."""
     t = ouvrir(nom, suite)
-    jeton = _dedans.set(True)
+    jeton = _dedans.set(t)
     try:
         yield t
     finally:
-        _dedans.reset(jeton)
-        t.fermer()
+        t.fermer()                                           # d'abord : rien ne doit laisser l'annonce en place
+        with contextlib.suppress(ValueError):                # autre fil, autre contexte
+            _dedans.reset(jeton)
 
 
 def suivre_sauvegarde(sauvegarde) -> None:

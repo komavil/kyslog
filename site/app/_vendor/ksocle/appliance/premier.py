@@ -24,6 +24,7 @@ import xml.etree.ElementTree as ET
 
 from . import cycle
 from . import moteur as m
+from . import voie
 
 NS = '{http://schemas.dmtf.org/ovf/environment/1}'
 
@@ -169,7 +170,16 @@ def deploiement(p: dict, adresse: str | None) -> None:
         m.ecrire_json(m.ETAT, etat)
 
 
+def essai() -> None:
+    """Version pas encore confirmée : aucun travail planifié ou long avant le service."""
+    try:
+        voie.suspendre_essai()
+    except OSError as e:                                       # jamais bloquant ; le moteur le refait à son démarrage
+        journal(f'travaux non suspendus pendant l\'essai : {e}')
+
+
 def main() -> int:
+    essai()
     os.makedirs(m.ETC, mode=0o700, exist_ok=True)
     os.chmod(m.ETC, 0o700)
     etat = m.lire_json_sans_lien(m.ETAT) or {}

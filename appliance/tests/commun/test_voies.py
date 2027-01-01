@@ -28,11 +28,13 @@ from pathlib import Path
 import pytest
 
 from test_acces_scelles import H, MDP, SERVICE, SITE, connexion, machine  # noqa: F401  (fixture machine)
-from test_appliance import APPLIANCE, CODE, D, N, NOM, PAQUET, RACINE, SYSTEMD, app_conf, env, module, texte_unite, unite  # noqa: F401  (fixture env)
+from test_configuration import boucles_lancees
+from test_appliance import A_CHAUD, a_chaud_seul, APPLIANCE, CODE, D, N, NOM, PAQUET, RACINE, SYSTEMD, app_conf, env, module, texte_unite, unite  # noqa: F401  (fixture env)
 
 CTL = f'/usr/sbin/{NOM}-ctl'
 # n'exécute que /bin/sh et journalctl, du socle : affiche la cause d'un arrêt, rien de l'image de l'appli
 SANS_CODE = {f'{NOM}-echec.service'}
+VOIES = [x for x in ('services', 'soft-reboot', 'kexec') if x not in D.ecarts]
 
 
 @pytest.fixture
@@ -56,10 +58,14 @@ def voie(env, monkeypatch):  # noqa: F811
 # ============================================================================================== déclaration
 def test_services_toutes_les_unites_qui_executent_l_appli():
     """Une unité de l'appli oubliée continuerait à exécuter l'ancienne version après un remplacement à chaud."""
+    if not A_CHAUD:                                          # rien à remplacer à chaud : rien de déclaré
+        assert not {'SOCLE_SERVICES', 'SOCLE_A_CHAUD'} & set(app_conf())
+        return
     declares = app_conf()['SOCLE_SERVICES'].split()
     assert len(declares) == len(set(declares))
     livrees = {p.name for p in SYSTEMD.glob('*.service') if p.is_file()}      # .path et .timer n'exécutent rien
-    assert set(declares) <= livrees and livrees - set(declares) == SANS_CODE
+    # laissée en marche par l'échange à chaud : déclarée avec sa raison (`ecarts`)
+    assert set(declares) <= livrees and livrees - set(declares) == SANS_CODE | {u for u in D.ecarts if u.endswith('.service')}
     for u in SANS_CODE:
         ex = re.findall(r'(?m)^Exec\w+=[-+!@:]*(\S+)', (SYSTEMD / u).read_text())
         assert ex == ['/bin/sh'] and f'/usr/lib/{NOM}' not in (SYSTEMD / u).read_text()
@@ -90,9 +96,13 @@ def test_aucune_unite_ne_survit_a_un_arret(env, tmp_path):  # noqa: F811
 def test_declaration_comprise_par_le_socle(env):  # noqa: F811
     _, s, _ = env
     v, c = s._voies(), app_conf()
-    assert v._liste(c['SOCLE_VOIES']) == ['services', 'soft-reboot', 'kexec']
-    assert v._unites(c) == c['SOCLE_SERVICES'].split()
     assert shlex.split(c['SOCLE_VOIE_PRETE']) == [CTL, 'socle-voie-prete']
+    # échange à chaud absent : seulement d'une appli qui écrit l'unité de son service (montages, périphériques tenus par lui)
+    # soft-reboot absent : déclaré avec sa raison (`ecarts`)
+    assert v._liste(c['SOCLE_VOIES']) == VOIES[0 if A_CHAUD else 1:] and (A_CHAUD or D.unite_propre)
+    if not A_CHAUD:
+        return
+    assert v._unites(c) == c['SOCLE_SERVICES'].split()
     plus = v._plus_a_chaud(c)
     for f in (f'usr/lib/{NOM}/{D.paquet}/main.py', f'usr/lib/{NOM}/site-packages/x/y.py', f'usr/lib/{NOM}-socle/{PAQUET}/__init__.py',
               f'usr/sbin/{NOM}-ctl', f'usr/share/{NOM}/x', 'usr/lib/socle-immuable/app.conf'):
@@ -117,7 +127,8 @@ def test_dossiers_a_chaud_sont_ceux_de_la_construction():
     chemins = re.search(r'PYTHONPATH=(\S+)', ctl).group(1).split(':')
     # root n'a dans son chemin ni les paquets de l'appli ni son code : la déclaration et ksocle seulement
     assert chemins == [f'/usr/lib/{NOM}-socle', f'/usr/lib/{NOM}/{D.paquet}/_vendor'] and f'-m ksocle.appliance {PAQUET} ' in ctl
-    assert app_conf()['SOCLE_A_CHAUD'] == f'/usr/lib/{NOM}-socle' and f'/usr/lib/{NOM}-socle/{PAQUET}/__init__.py' in b
+    assert f'/usr/lib/{NOM}-socle/{PAQUET}/__init__.py' in b
+    assert not A_CHAUD or app_conf()['SOCLE_A_CHAUD'] == f'/usr/lib/{NOM}-socle'
 
 
 def test_travaux_nommes_bornes_et_traduits():
@@ -360,6 +371,132 @@ def test_avancement_suite_et_annonce_exigee(voie, travaux, monkeypatch):
         travaux.ouvrir(nom, annonce_exigee=True)
     with travaux.en_cours(nom):
         pass
+
+
+def test_travaux_suspendus_tant_que_la_version_est_a_l_essai(voie, travaux, monkeypatch):
+    """Redémarrage complet : /run est vide, la pause d'avant a disparu. Travaux refusés du démarrage à la confirmation ; les gestes
+    d'un administrateur et le moteur restent ouverts."""
+    v, m, d = voie
+    nom, s = next(iter(D.travaux)), m.socle()
+    couches = s._couches
+    for en_essai, deux, appli, epuises, attendu in ((True, False, None, False, True), (False, True, NOM, False, True), (False, True, None, False, False),
+                                                    (False, False, None, False, False), (True, False, None, True, False)):
+        monkeypatch.setattr(s, 'en_essai', lambda x=en_essai: x)
+        monkeypatch.setattr(s, 'essais_epuises', lambda x=epuises: x)
+        monkeypatch.setattr(s, 'deux_images', lambda x=deux: x)
+        monkeypatch.setattr(s, '_couches', lambda x=appli: types.SimpleNamespace(essai_en_cours=lambda: x))
+        assert v.suspendre_essai() is attendu and travaux.en_pause() is attendu
+    monkeypatch.setattr(s, '_couches', couches)
+    monkeypatch.setattr(s, 'essais_epuises', lambda: False)
+    monkeypatch.setattr(s, 'en_essai', lambda: True)
+    module('premier').essai()
+    assert travaux.en_pause() and not v.en_pause() and m.op('voie_etat')['pause'] is False
+    with pytest.raises(Exception) as e:
+        with travaux.en_cours(nom):
+            pytest.fail('travail lancé pendant l\'essai')
+    assert e.value.code == 503 and m.nettoyage_pret('demande') == 0
+    v.rouvrir()                                              # pause de l'arrêt levée : celle de l'essai reste
+    assert travaux.en_pause()
+    debut = v.horloge[0]
+    v.tour = lambda: monkeypatch.setattr(s, 'en_essai', lambda: v.horloge[0] < debut + 300)
+    v.suivre_essai()                                         # le moteur attend la confirmation, puis rouvre
+    assert debut + 300 <= v.horloge[0] <= debut + 310 and not travaux.en_pause()
+    with travaux.en_cours(nom):
+        pass
+
+
+def test_essai_illisible_ou_jamais_confirme_borne(voie, travaux, monkeypatch):
+    v, m, d = voie
+    monkeypatch.setattr(m.socle(), 'en_essai', lambda: 1 / 0)
+    debut = v.horloge[0]
+    v.suivre_essai()
+    assert v.ESSAI_MAX <= v.horloge[0] - debut <= v.ESSAI_MAX + 10 and not travaux.en_pause()
+    v.suspendre_essai()
+    v.horloge[0] += v.ESSAI_MAX + 1                           # moteur tombé : la suspension expire seule
+    assert not travaux.en_pause()
+
+
+def test_essai_vu_par_chaque_compte(voie, monkeypatch):
+    """Copie pour chaque compte du moteur, dossier ouvert à son groupe même quand le moteur n'a pas encore démarré."""
+    v, m, d = voie
+    monkeypatch.setattr(m, 'D', dataclasses.replace(D, appelants={os.getuid(): ('x',)}))
+    monkeypatch.setattr(m.socle(), 'en_essai', lambda: True)
+    monkeypatch.setattr(m.socle(), 'essais_epuises', lambda: False)
+    vus = []
+    monkeypatch.setattr(os, 'fchown', lambda fd, u, g: vus.append((os.readlink(f'/proc/self/fd/{fd}'), g)))
+    v.suspendre_essai()
+    for dossier, gid in ((m.RUN, m.GID), (m.run_appelant(os.getuid()), os.getuid())):
+        assert (dossier, gid) in vus and os.stat(dossier).st_mode & 0o777 == 0o750 and os.path.isfile(os.path.join(dossier, v.ESSAI))
+    assert v.lever_essai() and not v.lever_essai()
+
+
+def test_pause_dite_a_l_appli(voie, travaux, monkeypatch):
+    """`pause` : prévenue une fois la pause posée, puis levée ; `occupe` sait ce qui est demandé."""
+    v, m, d = voie
+    faits = []
+    monkeypatch.setattr(m, 'D', dataclasses.replace(D, pause=lambda x, duree: faits.append((x, round(duree), bool(v.en_pause()))),
+                                                    occupe=lambda complet, voie='': faits.append((voie, complet)) or ([], [])))
+    monkeypatch.setattr(m, 'maj_en_cours', lambda: False)
+    assert v.crochet(['avant', 'kexec']) == 0 and v.crochet(['apres', 'kexec', 'ok']) == 0
+    assert faits == [('kexec', v.PAUSE_MAX, True), ('kexec', False), ('kexec', 0, False)]
+    faits.clear()
+    assert m.nettoyage_pret('demande') == 0
+    v.rouvrir()
+    assert faits == [(v.ARRET, True), (v.ARRET, v.ARRET_MAX, True), (v.ARRET, True), (v.ARRET, 0, False)]
+    faits.clear()
+    assert v.occupe() == ([], []) and v.verifier('complet') == 0 and faits == [('', False), ('complet', True)]
+
+
+def test_appli_qui_ne_suit_pas_la_pause(voie, travaux, monkeypatch):
+    """Échec à la pose : voie écartée, pause levée, rien n'est coupé ; échec à la levée : la pause est levée quand même."""
+    v, m, d = voie
+    monkeypatch.setattr(m, 'maj_en_cours', lambda: False)
+    monkeypatch.setattr(m, 'D', dataclasses.replace(D, occupe=None, pause=lambda x, duree: 1 / 0))
+    assert v.crochet(['avant', 'services']) == 1 and not travaux.en_pause()
+    assert m.nettoyage_pret('demande') == v.PLUS_TARD and not travaux.en_pause()
+    (Path(m.RUN)).mkdir(exist_ok=True)
+    Path(v.PAUSE).write_text(json.dumps({'voie': 'kexec', 'fin': v.horloge[0] + 60}))
+    assert v.crochet(['apres', 'kexec', 'ok']) == 0 and not travaux.en_pause()
+
+
+def test_essai_dit_a_l_appli_des_qu_elle_repond(voie, monkeypatch):
+    v, m, d = voie
+    s, faits, debut = m.socle(), [], v.horloge[0]
+
+    def pause(x, duree):
+        if v.horloge[0] < debut + 20:
+            raise ConnectionRefusedError('pas encore démarrée')
+        faits.append((x, duree > 0))
+    monkeypatch.setattr(m, 'D', dataclasses.replace(D, pause=pause))
+    monkeypatch.setattr(s, 'essais_epuises', lambda: False)
+    monkeypatch.setattr(s, 'en_essai', lambda: v.horloge[0] < debut + 300)
+    monkeypatch.setattr(s, 'deux_images', lambda: False)
+    v.suivre_essai()
+    assert faits == [('essai', True), ('essai', False)]
+
+
+def test_extinction_confirmee_jamais_par_surprise(voie, env, monkeypatch):  # noqa: F811
+    v, m, d = voie
+    s, ordres, code = env[1], [], [0]
+    monkeypatch.setattr(m, 'maj_en_cours', lambda: False)
+    monkeypatch.setattr(m, 'D', dataclasses.replace(D, occupe=lambda complet: ([('bande en cours', 'tape running')], [])))
+    monkeypatch.setattr(m, '_run', lambda cmd, *a, **k: ordres.append(cmd) or subprocess.CompletedProcess(cmd, code[0], '', ''))
+    m.confirmation_definir('un-mot-de-passe-long', 'test')
+    s.VERIFICATEUR = m.verificateur
+    bon = {'machine': f'{NOM}-01a', 'utilisateur': 'adm', 'secret': 'un-mot-de-passe-long'}
+    eteint = lambda: [c for c in ordres if 'poweroff' in c]  # noqa: E731
+    monkeypatch.delenv('SOCLE_APPLI_ACTIF', raising=False)
+    for c in (None, {**bon, 'secret': 'faux'}, {**bon, 'machine': 'autre'}):
+        with pytest.raises((s.SocleErreur, m.Refus)):
+            m.op('eteindre', forcer=True, confirmation=c)
+    with pytest.raises(m.Refus, match='bande en cours : l.extinction'):
+        m.op('eteindre', confirmation=bon)
+    assert not eteint()
+    assert m.op('eteindre', forcer=True, confirmation=bon) == {'extinction': True}
+    assert eteint() == [['systemctl', 'poweroff', '--no-block']]
+    code[0] = 1
+    with pytest.raises(m.Refus, match='systemd'):
+        m.op('eteindre', forcer=True, confirmation=bon)
 
 
 def test_annonce_avant_de_lire_la_pause(voie, travaux, monkeypatch):
@@ -686,6 +823,7 @@ def banc(voie, env, monkeypatch, tmp_path):  # noqa: F811
     return Banc(v, m, env[1], tmp_path, monkeypatch)
 
 
+@a_chaud_seul
 def test_bascule_reussie(banc):
     r = banc.lancer()
     assert r['resultat'] == 'reussie' and r['voie'] == 'services' and set(r['unites']) == set(app_conf()['SOCLE_SERVICES'].split())
@@ -694,6 +832,7 @@ def test_bascule_reussie(banc):
     assert banc.v.en_pause() is None and banc.image == '1.0.1'
 
 
+@a_chaud_seul
 def test_bascule_ratee_ancienne_version_reprise(banc):
     banc.saine['1.0.1'] = False
     r = banc.lancer()
@@ -703,6 +842,7 @@ def test_bascule_ratee_ancienne_version_reprise(banc):
     assert banc.v.en_pause() is None                       # l'ancienne version reprend ses travaux
 
 
+@a_chaud_seul
 def test_bascule_refusee_pendant_un_travail(banc, voie):
     nom, (texte, anglais, _) = next(iter(D.travaux.items()))
     v, m, d = voie
@@ -724,11 +864,12 @@ def test_bascule_refusee_pendant_un_travail(banc, voie):
     assert banc.v.en_pause() is None and banc.image == '1.0.0'
 
 
+@a_chaud_seul
 def test_appli_deja_malade_pas_de_voie_services(banc):
     """Le contrôle d'après ne doit pas accuser la nouvelle version d'une panne d'avant."""
     banc.saine['1.0.0'] = False
     r = banc.V.decision()
-    assert r['voie'] == 'soft-reboot' and 'ne répond pas normalement' in str(r['ecartees'][0]['raison'])
+    assert r['voie'] == VOIES[1] and 'ne répond pas normalement' in str(r['ecartees'][0]['raison'])
 
 
 # ============================================================================================== actions de la page
@@ -963,12 +1104,12 @@ def test_dossier_de_donnees_lu_par_l_appli(env):  # noqa: F811
     assert m.env_service(m.FORMAT.valider({}))[D.var_donnees] == m.DONNEES_APP
     assert re.search(rf"os\.environ\.get\([\"']{D.var_donnees}[\"']|os\.environ\[[\"']{D.var_donnees}[\"']\]",
                      ''.join(p.read_text() for p in CODE.glob('*.py')))
-    assert set(m.op('etat')['propres']) == set(D.actions)
+    assert m.op('etat')['propres'] == list(D.actions_page) and set(D.actions) <= m.actions_connues()
 
 
 def test_taches_de_fond_du_service():
     """Recherche de failles et coupure : boucles de ksocle que l'appli doit lancer elle-même."""
-    src = ''.join(p.read_text() for p in CODE.glob('*.py'))
+    src = ''.join(p.read_text() for p in CODE.rglob('*.py') if '_vendor' not in p.parts)
     pages = re.search(r'^PAGES = \(([^)]*)\)', src, re.M)               # page des mises à jour non servie : rien à rechercher
     for b in ('maj', 'securite', 'coupure')[1 if pages and 'updates' not in pages[1] else 0:]:
-        assert re.search(rf'\brelancee\(\w+\.{b}\.boucle\)', src), b
+        assert b in boucles_lancees(), b
