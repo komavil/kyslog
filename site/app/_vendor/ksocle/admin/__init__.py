@@ -78,7 +78,7 @@ class Appli:
     reauth_passerelle: bool = False  # <APPLI>_REAUTH_PASSERELLE=1 : geste sensible permis à la passerelle sans
     #                                  nouvelle preuve d'identité (elle ne sait pas en redonner) ; défaut : refusé
     admin_user: str = ""           # <APPLI>_ADMIN_USER (défaut <appli>-admin)
-    admin_password_file: str = ""  # <APPLI>_ADMIN_PASSWORD_FILE (secret Docker) ; vide = code d'enrôlement
+    admin_password_file: str = ""  # <APPLI>_ADMIN_PASSWORD_FILE (secret Docker) ; vide = code de premier accès
     admin_totp: bool = False       # <APPLI>_ADMIN_TOTP : QR code à la première connexion du compte du fichier
     depot_maj: str = ""            # <APPLI>_DEPOT_MAJ : <propriétaire>/<dépôt> GitHub des releases
     langue_defaut: str = "en"      # langue des réponses quand le navigateur n'en donne aucune
@@ -95,7 +95,7 @@ class Appli:
     coupure_unites: tuple[str, ...] = ()   # <APPLI>_COUPURE_UNITES : unités systemd arrêtées pendant la coupure
     coupure_racine: str = ""               # <APPLI>_COUPURE_RACINE : dossier root 0700 hors des données (exigé par
     #                                        root ; défaut <données>/securite = conteneur, coupure applicative seule)
-    appliance: bool = False                # <APPLI>_APPLIANCE=1 : code d'enrôlement affiché sur la console de la
+    appliance: bool = False                # <APPLI>_APPLIANCE=1 : code de premier accès affiché sur la console de la
     #                                        machine (pas de « docker logs » à proposer)
     # profil et reprise (docs/admin.md, « Appli qui a déjà son administration ») :
     pages: tuple[str, ...] | None = None   # pages du socle (PAGES) ; une page absente n'a ni route ni entrée de menu :
@@ -234,6 +234,15 @@ class Socle:
         """Remplace les étapes de l'assistant de configuration (progression gardée pour les étapes de même id)."""
         self.assistant = Assistant(etapes, self.assistant.stockage)
         return self.assistant
+
+    def premier_demarrage_fini(self, acces_vu: bool = True) -> None:
+        """Ce que l'assistant de premier démarrage a déjà demandé compte dans l'assistant de configuration : le compte, et
+        la connexion centralisée passée (`acces_vu`), qui reste rouvrable."""
+        faits = {e["id"]: e for e in self.assistant.etat()["etapes"]}
+        for id_, statut, vu in (("acces", "fait", True), ("oidc", "ecarte", acces_vu)):
+            e = faits.get(id_)
+            if e and vu and not e["fait"] and (statut == "fait" or e["facultative"]):
+                self.assistant.marquer(id_, statut)
 
     def _sections_communes(self) -> None:
         a = self.acces

@@ -227,7 +227,7 @@ def test_console_reset_admin(env, capsys):
     assert ctl(main._appli(), ["enroll-code"]) == 3                         # compte déjà là
     assert ctl(main._appli(), ["reset-admin"]) == 0
     sortie = capsys.readouterr().out
-    assert "Compte administrateur réinitialisé ; nouveau code d'enrôlement :" in sortie
+    assert "Compte administrateur réinitialisé ; nouveau code de premier accès :" in sortie
     code = (d / "secrets" / "enroll-code").read_text()
     assert code in sortie
     assert c.get("/api/v1/me").status_code == 401                          # sessions fermées

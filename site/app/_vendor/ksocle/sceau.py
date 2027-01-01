@@ -210,7 +210,7 @@ def geste_console(socle, copie: bytes, reinitialise: bool, convertir: Callable[[
                   alerter: Callable[[str, str, str, str], object] | None = None) -> None:
     """Root, après `reset-admin` (`reinitialise`) ou `enroll-code --new` à la console. `copie` : accès lus dans la base, que
     le service n'a peut-être pas encore vérifiée. La copie gardée fait donc foi ; seul ce que le geste change est repris :
-    administrateurs locaux retirés, nouveau code d'enrôlement (le compte initial déjà créé reste noté dans la copie : sinon il
+    administrateurs locaux retirés, nouveau code de premier accès (le compte initial déjà créé reste noté dans la copie : sinon il
     serait recréé depuis son fichier). Aucune copie, ou illisible : accès en place. `convertir` : copie au format d'une version
     d'avant (ksocle.admin.scelles.convertir_copie), pas encore remplacée par le service. `alerter` (applis à `confiance`) :
     lève l'alerte « à approuver » des administrateurs retirés."""

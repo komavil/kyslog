@@ -28,8 +28,8 @@ COMMUNES = [
     ('system', 'Système', 'System', 'Tout est facultatif : un champ vide garde la valeur par défaut.', 'Everything is optional: an empty field keeps the default value.'),
     ('network', 'Réseau', 'Network', 'Première carte réseau de la machine.', 'First network card of the machine.'),
     ('admin', 'Compte administrateur', 'Administrator account',
-     'Compte de l\'interface et mot de passe de l\'appliance. Laissé vide : un code d\'enrôlement est affiché sur la console.',
-     'Account of the interface and password of the appliance. Left empty: an enrolment code is shown on the console.'),
+     'Compte de l\'interface et mot de passe de l\'appliance. Laissé vide : un code de premier accès est affiché sur la console.',
+     'Account of the interface and password of the appliance. Left empty: a first access code is shown on the console.'),
     ('install', 'Installation', 'Installation', 'Pour une installation depuis l\'ISO, sur un serveur ou une VM vide. Sans objet pour l\'OVA.',
      'For an installation from the ISO, on a server or an empty VM. Not used by the OVA.'),
 ]

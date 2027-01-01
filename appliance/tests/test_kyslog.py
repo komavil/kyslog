@@ -28,7 +28,8 @@ def test_reception_514_sur_5514(env):  # noqa: F811
     e = m.env_service(m.FORMAT.valider({}))
     assert (e['KYSLOG_PORT_UDP'], e['KYSLOG_PORT_TCP'], e['KYSLOG_PORT_PUBLIE']) == ('5514', '5514', '514')
     assert D.redirections == {('tcp', 443): 8443, ('udp', 514): 5514, ('tcp', 514): 5514}
-    assert D.banniere('192.0.2.30') == ['Syslog : 192.0.2.30 port 514 (UDP et TCP / UDP and TCP)'] and '\\4' in D.banniere(None)[0]
+    b = D.banniere('192.0.2.30')
+    assert b['fr'] == b['en'] == [['Syslog', '192.0.2.30:514 UDP, TCP']] and D.banniere(None)['fr'] == [['Syslog', '514 UDP, TCP']]
 
 
 def test_coupure_ferme_l_interface_jamais_la_reception(env):  # noqa: F811

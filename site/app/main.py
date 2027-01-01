@@ -1,6 +1,6 @@
 """kyslog — serveur syslog maison : réception UDP/TCP, stockage SQLite/FTS5, API + SPA (contrat : docs/api.md).
 
-Administration commune (package `socle`, docs/socle.md) : premier démarrage (code d'enrôlement, compte
+Administration commune (package `socle`, docs/socle.md) : premier démarrage (code de premier accès, compte
 administrateur, TOTP facultatif, accès centralisé), Accès & sécurité (Keycloak, Active Directory, comptes locaux,
 jetons d'API, passerelle SSO), Système, Mises à jour, Configuration, Alertes, Journal d'audit, Ports, À propos.
 API : /api/v1/* ; les chemins 1.x (/api/messages, /api/reglages, /api/acces/*…) restent servis en alias pendant

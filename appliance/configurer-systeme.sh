@@ -24,7 +24,7 @@ chmod 644 /etc/systemd/system/kyslog*.service /etc/systemd/system/kyslog*.path /
 # réception syslog en rafales : tampon UDP jusqu'à 8 Mio (le service le demande, le noyau le plafonne ici)
 install -d /etc/sysctl.d      # absent du socle
 printf 'net.core.rmem_max = 8388608\nnet.core.rmem_default = 1048576\n' > /etc/sysctl.d/60-kyslog.conf
-# bannière : /etc/issue minimal, le détail (adresse, empreinte, compte, code d'enrôlement, secours) est écrit par
+# bannière : /etc/issue minimal, le détail (adresse, empreinte, compte, code de premier accès, secours) est écrit par
 # kyslog-premier dans /etc/issue.d/kyslog.issue
 # sans numéro de version : /etc n'est pas remplacé par la voie « services », un fichier changé ici l'écarterait à chaque version
 printf '\nkyslog \\l\n' > /etc/issue

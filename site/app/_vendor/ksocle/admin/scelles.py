@@ -214,7 +214,7 @@ def appeler(chemin: str, action: str, delai: float = 60, **args):
 
 
 class GardeAdmin(sceau.Garde):
-    """`apres` : ce que l'appli crée quand les accès sont vérifiés, jamais avant (compte du fichier, code d'enrôlement) ;
+    """`apres` : ce que l'appli crée quand les accès sont vérifiés, jamais avant (compte du fichier, code de premier accès) ;
     scellé aussitôt. En échec : connexions refusées, essai repris."""
 
     def __init__(self, *a):
@@ -237,7 +237,7 @@ class GardeAdmin(sceau.Garde):
 
     def _dire(self, code, niveau, cle, *detail, **kw):
         if cle == "adopte" and all(x.startswith(("enrolement ", FORMAT + " ")) for x in self.rapport["adoptes"]):
-            return                       # machine neuve : seul le code d'enrôlement affiché à sa console est scellé
+            return                       # machine neuve : seul le code de premier accès affiché à sa console est scellé
         super()._dire(code, niveau, cle, *detail, **kw)
 
     def valider(self, abandonner: bool = True):

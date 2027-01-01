@@ -140,7 +140,7 @@ def _compte(c: dict) -> tuple:
         raise RepriseErreur(f"empreinte du mot de passe de {u} illisible")
     secret = c.get("totp_secret") or None
     etat = c.get("totp_etat") or ("on" if secret else "off")
-    if etat not in ("on", "off", "pending") or (etat == "on" and not secret):
+    if etat not in ("on", "off", "pending", "choix") or (etat == "on" and not secret):
         raise RepriseErreur(f"double authentification de {u} illisible")
     return (u, "desactive" if c.get("desactive") else h, role(c.get("role")), secret if etat == "on" else None, etat,
             float(c.get("cree") or time.time()), _reel(c.get("derniere")), c.get("origine") or "web")

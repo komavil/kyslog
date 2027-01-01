@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
    Socle — interface commune de l'administration des applis locales (docs/socle.md) :
    connexion en deux temps (mot de passe, puis code TOTP si le compte l'a activé), assistant de premier démarrage
-   (Code d'enrôlement → Compte administrateur → Double authentification → Accès centralisé → Terminé), menu
+   (Code de premier accès → Compte administrateur → Double authentification → Accès centralisé → Terminé), menu
    utilisateur (Mon compte, Langue, Thème, À propos, Déconnexion), groupe « Infrastructure » (Ports) puis entrées
    « Administration » dans l'ordre du socle § 3.2 et leurs pages : Accès & sécurité (un onglet par fonction : comptes
    locaux, double authentification, OIDC, Active Directory, jetons d'API, sessions et mots de passe ; onglet gardé
@@ -24,6 +24,8 @@
 'use strict';
 
 const ts = (cle, p) => t(cle, Object.assign({ appli: SOCLE.appli }, p || {}));
+let METHODES = null;       /* réponse de /api/v1/auth/methods, posée au chargement */
+const surAppliance = () => !!(METHODES && METHODES.appliance);
 let PAGES_OFFERTES = null;  /* pages que le serveur offre (/api/v1/auth/methods › pages), posées par la coquille ; null : toutes sauf « logs » */
 const pageOfferte = r => (PAGES_OFFERTES ? ['settings', 'immuable'].includes(r) || PAGES_OFFERTES.includes(r) : r !== 'logs');
 let ERREUR_RETOUR = null;   /* motif d'un refus OIDC (?erreur=…), posé par l'appli au démarrage */
@@ -380,15 +382,20 @@ function ecranConnexion(hote, etat, { ancre = '', expiree = false, surConnecte }
   /* deuxième écran : code TOTP, ou enregistrement de l'application (compte créé « TOTP à la première connexion ») */
   function deuxieme(r) {
     const enrol = r.etape === 'totp_enrolement';
-    carte.innerHTML = `<h1>${esc(t(enrol ? 'cnx.enrol_titre' : 'cnx.totp_titre'))}</h1><p class="lead">${esc(t(enrol ? 'cnx.enrol_lead' : 'cnx.totp_lead'))}</p>
+    carte.innerHTML = `<h1>${esc(t(enrol ? 'cnx.enrol_titre' : 'cnx.totp_titre'))}</h1><p class="lead">${esc(t(!enrol ? 'cnx.totp_lead' : r.facultatif ? 'cnx.enrol_lead_libre' : 'cnx.enrol_lead'))}</p>
       <form class="form-pile" id="f-totp" novalidate>${enrol ? htmlBlocTotp() : ''}${champCode6('cx-t', enrol ? 'wiz.totp_aide' : 'cnx.totp_aide')}
         <div class="form-erreur" id="cx-err" role="alert"></div>
         <div class="btn-ligne"><button type="button" class="btn btn-ghost" id="cx-retour-1">${esc(t('commun.revenir'))}</button>
-          <button class="btn btn-primary" type="submit">${ICA.entrer}${esc(t(enrol ? 'wiz.activer' : 'cnx.valider'))}</button></div></form>`;
+          ${enrol && r.facultatif ? `<button type="button" class="btn" id="cx-sans">${esc(t('wiz.totp_sans'))}</button>` : ''}<button class="btn btn-primary" type="submit">${ICA.entrer}${esc(t(enrol ? 'wiz.activer' : 'cnx.valider'))}</button></div></form>`;
     const f = $('#f-totp', carte), c = $('#cx-t', f), err = $('#cx-err', f);
     if (enrol) remplirBlocTotp(f, r);
     focusDiffere(c, carte);
     $('#cx-retour-1', f).addEventListener('click', premier);
+    const sans = $('#cx-sans', f);
+    if (sans) sans.addEventListener('click', () => executer(sans, async () => {
+      try { surConnecte(await api('/api/v1/auth/totp', { method: 'POST', body: { ticket: r.ticket, sans: true }, publique: true })); }
+      catch (ex) { premier(); toast(texteRefus(ex), true); }
+    }));
     f.addEventListener('submit', async e => {
       e.preventDefault();
       const code = c.value.replace(/\s+/g, '');
@@ -408,6 +415,7 @@ function ecranConnexion(hote, etat, { ancre = '', expiree = false, surConnecte }
 
 /* ================================================================== assistant de premier démarrage (socle § 2.3) */
 function ecranAssistant(hote, statut, { surFin, methodes }) {
+  METHODES = methodes || METHODES;
   /* frise : étapes présentes seulement, numérotées dans l'ordre du socle (4 Machine : appliances seulement) */
   /* étapes propres de l'appli entre la double authentification et l'accès centralisé (Appli.etapes_installation) :
      SOCLE.etapesInstallation = [{ id, titre: clé, rendre(zone, { session, suite }) }] */
@@ -445,7 +453,7 @@ function ecranAssistant(hote, statut, { surFin, methodes }) {
         <div class="champ"><label for="w-code">${esc(t('wiz.e_code'))}</label>
           <input class="input code-input mono" id="w-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="19" placeholder="XXXX-XXXX-XXXX-XXXX" required aria-describedby="w-code-aide">
           <span class="aide" id="w-code-aide">${esc(ts(methodes && methodes.appliance ? 'wiz.code_aide_console' : 'wiz.code_aide'))}</span></div>
-        <div class="note">${ICA.info}<span>${esc(t('wiz.code_nouveau'))} <code>${methodes && methodes.appliance ? 'sudo' : `docker exec ${esc(SOCLE.appli)}`} ${esc(SOCLE.appli)}-ctl enroll-code --new</code></span></div>
+        ${methodes && methodes.appliance ? '' : `<div class="note">${ICA.info}<span>${esc(t('wiz.code_nouveau'))} <code>docker exec ${esc(SOCLE.appli)} ${esc(SOCLE.appli)}-ctl enroll-code --new</code></span></div>`}
         <div class="form-erreur" id="w-err" role="alert"></div>
         <div class="btn-ligne">${autre ? `<button type="button" class="btn btn-ghost" id="w-cnx">${esc(t('wiz.vers_cnx'))}</button>` : ''}
           <button class="btn btn-primary" type="submit">${esc(t('wiz.continuer'))}${ICA.suite}</button></div></form>`);
@@ -515,9 +523,14 @@ function ecranAssistant(hote, statut, { surFin, methodes }) {
         <div class="note">${ICA.horloge}<span>${esc(t('wiz.cle_note'))}</span></div>
         ${champCode6('w-t')}
         <div class="form-erreur" id="w-err" role="alert"></div>
-        <div class="btn-ligne"><button class="btn btn-primary" type="submit">${ICA.bouclier}${esc(t('wiz.activer'))}</button></div></form>`, '#w-t');
+        <div class="btn-ligne"><button type="button" class="btn btn-ghost" id="w-sans">${esc(t('wiz.totp_sans'))}</button>
+          <button class="btn btn-primary" type="submit">${ICA.bouclier}${esc(t('wiz.activer'))}</button></div></form>`, '#w-t');
     const f = $('#w-f', main), c = $('#w-t', f), err = $('#w-err', f);
     remplirBlocTotp(f, b);
+    $('#w-sans', f).addEventListener('click', ev => executer(ev.currentTarget, async () => {
+      try { await api('/api/v1/setup/totp', { method: 'POST', body: { session, sans: true }, publique: true }); suiteApresTotp(); }
+      catch (ex) { erreurSession(ex, err); }
+    }));
     f.addEventListener('submit', async e => {
       e.preventDefault();
       const code = c.value.replace(/\s+/g, '');
@@ -637,7 +650,7 @@ function ecranAssistant(hote, statut, { surFin, methodes }) {
         <li><span class="k">${esc(t('wiz.r_compte'))}</span><span class="v">${esc(nomCompte)} · ${esc(t('role.admin'))}</span></li>
         <li><span class="k">${esc(t('wiz.r_totp'))}</span><span class="v">${esc(t(totpActif ? 'commun.oui' : 'commun.non'))}</span></li>
         ${!ETAPES.some(([x]) => x === 'backup') ? '' : `<li><span class="k">${esc(t('adm.sauvegarde'))}</span><span class="v">${sauvegarde && sauvegarde.planif.actif ? `${esc(t('sv.planif_tous', { h: sauvegarde.planif.heure }))} → <span class="mono">${esc(sauvegarde.destination_libelle)}</span>` : esc(t('sv.planif_off'))}</span></li>`}
-        <li><span class="k">${esc(t('wiz.r_secours'))}</span><span class="v"><code>${statut.appliance ? 'sudo' : `docker exec ${esc(SOCLE.appli)}`} ${esc(SOCLE.appli)}-ctl reset-admin</code></span></li>
+        <li><span class="k">${esc(t('wiz.r_secours'))}</span><span class="v">${statut.appliance ? esc(t('wiz.r_secours_console')) : `<code>docker exec ${esc(SOCLE.appli)} ${esc(SOCLE.appli)}-ctl reset-admin</code>`}</span></li>
         <li><span class="k">${esc(t('wiz.r_liens'))}</span><span class="v"><a href="#/ports" data-fin="#/ports">${esc(t('adm.ports'))}</a> · <a href="#/access" data-fin="#/access">${esc(t('adm.acces'))}</a></span></li>
       </ul><div class="form-erreur" id="w-err" role="alert"></div>
       <div class="btn-ligne"><button type="button" class="btn btn-primary" id="w-ouvrir">${ICA.entrer}${esc(t('wiz.ouvrir'))}</button></div>`, '#w-ouvrir');
@@ -1284,7 +1297,7 @@ function ecranAccesSecurite(app, ctx) {
     if (ea) ea.innerHTML = pillEtat(aA);
   }
   const majCfg = n => { cfg = n; etats(); locaux(); totp(); };
-  const etatTotp = c => c.totp_etat === 'on' ? `<span class="pill pill-ok">${esc(t('ac.l_totp_on'))}</span>` : c.totp_etat === 'pending' ? `<span class="pill pill-warn">${esc(t('ac.l_totp_pending'))}</span>` : `<span class="pill">${esc(t('ac.l_totp_off'))}</span>`;
+  const etatTotp = c => c.totp_etat === 'on' ? `<span class="pill pill-ok">${esc(t('ac.l_totp_on'))}</span>` : ['pending', 'choix'].includes(c.totp_etat) ? `<span class="pill pill-warn">${esc(t('ac.l_totp_pending'))}</span>` : `<span class="pill">${esc(t('ac.l_totp_off'))}</span>`;
   const moiLocal = () => (MOI && MOI.methode === 'local' ? MOI.utilisateur : null);
   const aApprouver = c => (c.a_approuver ? ` <span class="pill pill-warn" title="${esc(t('ac.l_appr_aide'))}">${esc(t('ac.l_appr_etat'))}</span>` : '');
   const vous = u => (u === moiLocal() ? ` <span class="pill">${esc(t('ac.l_vous'))}</span>` : '');
@@ -2110,8 +2123,15 @@ function ecranSecurite(app, ctx) {
     const l = Array.isArray(r.erreurs) ? r.erreurs : [];
     if (!l.length) return '';
     const src = s => (['debian', 'osv', 'vex', 'sbom'].includes(s) ? t('sec.src_' + s) : String(s || ''));
-    return `<div class="resultat ko sec-erreurs" role="alert">${ICA.alerte}<div><b>${esc(t('sec.erreurs', { n: nf(l.length) }))}</b>
-      <ul>${l.map(e => `<li><b>${esc(src(e.source))}</b> : ${esc(e.detail || e.cle || '')}</li>`).join('')}</ul></div></div>`;
+    /* réseau absent : une phrase, pas une liste d'erreurs (un certificat refusé reste une erreur) */
+    const muets = l.filter(e => e.cle === 'securite.injoignable' && !/certificate|ssl/i.test(String((e.params || {}).e || '')));
+    const sources = [...new Set(muets.map(e => e.source))];
+    const autres = l.filter(e => !muets.includes(e) && !(e.cle === 'securite.base_absente' && sources.includes(e.source)));
+    const hors = muets.length ? `<div class="note note-warn sec-hors-internet" role="status">${ICA.info}<span>${esc(t('sec.hors_internet', { bases: sources.map(src).join(', ') }))}
+      <button type="button" class="lien-btn" data-aller="hors_ligne">${esc(t('sec.aller_hors_ligne'))}</button></span></div>` : '';
+    if (!autres.length) return hors;
+    return `${hors}<div class="resultat ko sec-erreurs" role="alert">${ICA.alerte}<div><b>${esc(t('sec.erreurs', { n: nf(autres.length) }))}</b>
+      <ul>${autres.map(e => `<li><b>${esc(src(e.source))}</b> : ${esc(e.detail || e.cle || '')}</li>`).join('')}</ul></div></div>`;
   }
   function resume() {
     bouton();
@@ -2999,7 +3019,7 @@ function socleAide(reponse) {
 function demarrerAide() {
   if (!window.KAide || !document.querySelector('.topbar .brand')) return;
   const lire = typeof api === 'function' ? api('/api/v1/auth/methods', { publique: true }) : Promise.reject(new Error('api'));
-  Promise.resolve(lire).then(r => socleAide(r), () => socleAide(null));
+  Promise.resolve(lire).then(r => { METHODES = METHODES || r; socleAide(r); }, () => socleAide(null));
 }
 if (typeof document !== 'undefined') {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', demarrerAide); else demarrerAide();
@@ -3043,14 +3063,14 @@ function formDestination(z, d, mdpDefini, prefixe = 'svd') {
   z.innerHTML = `<div class="form-pile">
     <div class="champ"><label for="${prefixe}-type">${esc(t('sv.d_type'))}</label><select class="input" id="${prefixe}-type" data-d="type">
       ${SV_TYPES.map(x => `<option value="${x}"${x === d.type ? ' selected' : ''}>${esc(t(`sv.t_${x}`))}</option>`).join('')}</select></div>
-    <div class="note" data-pour="local">${ICA.info}<span>${esc(t('sv.aide_local'))}</span></div>
+    <div class="note" data-pour="local">${ICA.info}<span>${esc(t(surAppliance() ? 'sv.aide_local_appliance' : 'sv.aide_local'))}</span></div>
     <div class="note" data-pour="nfs">${ICA.info}<span>${esc(t('sv.aide_nfs'))}</span></div>
     <div class="note" data-pour="sftp">${ICA.info}<span>${esc(t('sv.aide_sftp'))}</span></div>
     ${ch('serveur', t('sv.d_serveur'), d.serveur, 'smb nfs sftp', 'autocomplete="off" spellcheck="false" placeholder="nas01.exemple.lan"')}
     ${ch('partage', t('sv.d_partage'), d.partage, 'smb', 'autocomplete="off" spellcheck="false" placeholder="sauvegardes"')}
     ${ch('export', t('sv.d_export'), d.export, 'nfs', 'autocomplete="off" spellcheck="false" placeholder="/mnt/tank/sauvegardes"')}
     ${ch('chemin', t('sv.d_chemin'), d.chemin, 'smb nfs sftp', 'autocomplete="off" spellcheck="false"', t('sv.d_chemin_aide'))}
-    ${ch('chemin-l', t('sv.d_dossier_local'), d.type === 'local' ? d.chemin : '', 'local', 'autocomplete="off" spellcheck="false" placeholder="/backup"', t('sv.d_dossier_local_aide'))}
+    ${ch('chemin-l', t(surAppliance() ? 'sv.d_dossier_local_appliance' : 'sv.d_dossier_local'), d.type === 'local' ? d.chemin : '', 'local', 'autocomplete="off" spellcheck="false" placeholder="/backup"', t('sv.d_dossier_local_aide'))}
     ${ch('utilisateur', t('sv.d_utilisateur'), d.utilisateur, 'smb sftp', 'autocomplete="off" spellcheck="false"')}
     ${ch('domaine', t('sv.d_domaine'), d.domaine, 'smb', 'autocomplete="off" spellcheck="false"', t('sv.d_domaine_aide'))}
     <div class="champ" data-pour="smb sftp"><label for="${prefixe}-mdp">${esc(t('sv.d_mdp'))}</label>

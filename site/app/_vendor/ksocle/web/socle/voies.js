@@ -71,7 +71,7 @@ function mvBrancherPreuve(dl, f, envoyer) {
       if (!document.contains(f)) { toast(texteRefus(ex), true); return; }
       err.innerHTML = mvErreur(texteRefus(ex));
       $('#mv-s', f).value = ''; $('#mv-s', f).focus();
-    } finally { parti = false; bt.disabled = false; bt.removeAttribute('aria-busy'); non.textContent = annuler; }
+    } finally { parti = false; bt.disabled = !!$('.mv-fige', f); bt.removeAttribute('aria-busy'); non.textContent = annuler; }
   });
 }
 const mvErreur = txt => `<div class="resultat ko">${ICA.alerte}<span>${esc(txt)}</span></div>`;
@@ -327,13 +327,16 @@ function panneauVoies(ctx, opts = {}) {
     } finally { ++relances; clearTimeout(minuterie); minuterie = setTimeout(relever, 300); }
   }
 
-  /* -------------------------------------------------------------- redémarrage complet : toujours possible */
+  /* -------------------------------------------------------------- redémarrage complet : possible même si un travail retient la mise à jour */
   async function fenetreRedemarrage() {
     const dl = dialogue({ titre: t('mv.redem'), surFermer: rendreClavier });
     dl.el.innerHTML = htmlChargement();
     try { etat = await api(url.etat, { signal: ctx.signal }); } catch (ex) { if (estAnnulation(ex)) return; }
     if (!document.contains(dl.el)) return;
-    const e = etat || {}, encours = [...(e.occupe || []), ...(e.pause || (actif() && !douteuse() && op?.t !== 'redem') ? [t('mv.mise_en_service')] : [])];
+    // intouchable : dit par le moteur seul, jamais déduit ici
+    const e = etat || {}, service = actif() && !douteuse() && op?.t !== 'redem' ? [t('mv.mise_en_service')] : [];
+    const figes = e.intouchables || [];
+    const encours = [...(e.occupe || []), ...(e.pause || service.length ? [t('mv.mise_en_service')] : [])];
     dl.el.innerHTML = `<form class="form-pile" novalidate><p class="dlg-texte">${esc(t('mv.redem_texte'))}</p>
       ${e.attente && !['preuve', 'liberer'].includes(e.attente.couche) ? mvNote(esc(t('mv.redem_attente_maj', { i: mvImage(e.attente) }))) : ''}
       <p class="faible">${esc(coupure('complet'))}</p>
@@ -342,23 +345,25 @@ function panneauVoies(ctx, opts = {}) {
     const f = $('form', dl.el);
     const forcer = l => { $('.mv-forcer', f).innerHTML = `${mvNote(`<b>${esc(t('mv.interrompu', { l: l.join(', ') }))}</b>`, 'danger')}
       <label class="case case-forte"><input type="checkbox" id="mv-f" data-exige="${esc(t('mv.forcer_cocher'))}"> ${esc(t('mv.forcer'))}</label>`; };
-    if (encours.length) forcer(encours);
+    const arrete = l => { $('.mv-forcer', f).innerHTML = `<div class="mv-fige">${mvNote(`<b>${esc(t('mv.intouchable', { l: l.join(', ') }))}</b>`, 'danger')}</div>`; $('button[type="submit"]', f).disabled = true; };
+    if (figes.length) arrete(figes); else if (encours.length) forcer(encours);
     mvBrancherPreuve(dl, f, async p => {
       const c = $('#mv-f', f);
       let r;
       try { r = await envoyer(url.redemarrage, Object.assign({ forcer: !!(c && c.checked) }, p)); } catch (ex) {
         // travail commencé depuis l'ouverture de la fenêtre : la case apparaît, à cocher en connaissance de cause
-        if (ex.status === 409 && !c) {
+        // intouchable : la case disparaît, rien ne l'interrompt
+        if (ex.status === 409) {
           const n = await api(url.etat, { signal: ctx.signal }).catch(() => null);
           const l = n ? [...(n.occupe || []), ...(n.pause ? [t('mv.mise_en_service')] : [])] : [];
-          if (l.length) forcer(l);
+          if (n && (n.intouchables || []).length) arrete(n.intouchables); else if (l.length && !c) forcer(l);
         }
         throw ex;
       }
       poserOp({ t: 'redem', ts: Date.now(), id: (suivi() || {}).id || null, boot: e.boot_id || '', tombe: false, perdu: r === MV_SANS_REPONSE });
       dessiner();
     });
-    focusDiffere($(encours.length ? '#mv-f' : '#mv-m', f), dl.el);
+    focusDiffere($(figes.length ? '[data-r="non"]' : encours.length ? '#mv-f' : '#mv-m', f), dl.el);
   }
   function fenetreReglages(form) {
     const voies = {};

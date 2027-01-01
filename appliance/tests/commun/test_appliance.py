@@ -914,3 +914,12 @@ def test_construction_arretee_sans_cle(tmp_path):
     r = subprocess.run(['bash', '-c', f'CLE="$1"; {ligne}; echo suite', '_', str(tmp_path / 'absente.gpg')],
                        capture_output=True, text=True)
     assert r.returncode == 1 and 'suite' not in r.stdout and f'{NOM}-publication.gpg' in r.stderr
+
+
+def test_un_seul_nom_pour_le_code_de_premier_acces():
+    """Interface, console, commandes et manuels disent « Code de premier accès » / « First access code »."""
+    ancien = re.compile(r"codes?[\s'\"]+(?:de l|d)(?:\\?['’]|&#39;)enr[ôo]lement|enroll?ment[\s'\"]+codes?\b", re.I)
+    fichiers = [f for d in (CODE, APPLIANCE) for f in d.rglob('*') if f.suffix in ('.py', '.js', '.json', '.html', '.sh', '.xml', '.md', '.service')
+                and not {'_vendor', 'commun', 'socle-immuable', 'tests', 'node_modules', '__pycache__'} & set(f.relative_to(RACINE).parts)]
+    fichiers += [*RACINE.glob('README*.md'), *(RACINE / 'docs').glob('*.md')]
+    assert [str(f.relative_to(RACINE)) for f in fichiers if f.is_file() and ancien.search(f.read_text(encoding='utf-8', errors='replace'))] == []

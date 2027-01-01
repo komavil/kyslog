@@ -7,10 +7,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-import ksocle
 import pytest
 
-from test_appliance import APPLIANCE, NOM, app_conf, env, json_seul, module  # noqa: F401
+from test_appliance import APPLIANCE, D, NOM, app_conf, env, json_seul, module  # noqa: F401
+import ksocle  # noqa: E402  (après test_appliance, qui met _vendor dans le chemin)
 
 MDP = 'motdepasse-exemple'
 
@@ -80,7 +80,8 @@ def test_fichier_refuse_dit_et_jamais_bloquant(poste, capsys, texte):
     assert m.fichier_setup() is None
     assert alertes[-1][:2] == (f'{NOM}-setup', 'warning') and MDP not in str(alertes)
     m.banniere()
-    assert 'setup file rejected' in open(m.ISSUE).read()
+    a = json.loads(Path(m.ACCUEIL).read_text())
+    assert a['fr'][-1 - len((D.banniere('x') if D.banniere else {}).get('fr', ()))][0] == 'Fichier de setup refusé' and 'Setup file rejected' in dict(a['en'])
     assert m.installation_auto() == 0 and capsys.readouterr().out == ''       # l'installateur pose ses questions
     assert m.installation_questions('en', str(t), 'auto') == 0
     assert 'Setup file rejected' in capsys.readouterr().out

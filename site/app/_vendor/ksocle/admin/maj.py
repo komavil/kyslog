@@ -18,14 +18,13 @@ import re
 import time
 import urllib.parse
 
-import httpx
-
-from .. import conteneur
+from .. import conteneur, paresse
 from ..version import PROJET, PROPRIETAIRE, cle, depot_a_jour
 from . import lecture as _lecture
 from .messages import Refus
 
 log = logging.getLogger("socle.maj")
+httpx = paresse.module("httpx")
 
 AUTEURS = ["Gregory Roche", "Claude Code"]
 LICENCE = "AGPL-3.0-or-later"

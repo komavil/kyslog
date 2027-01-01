@@ -165,6 +165,7 @@ async function afficherAcces(expiree = false, forcerConnexion = false) {
   let etat, statut = null;
   try {
     etat = await api('/api/v1/auth/methods', { publique: true });
+    METHODES = etat;
     PAGES_OFFERTES = Array.isArray(etat.pages) ? etat.pages : null;
     if (etat.needs_enrollment && !etat.connecte && !forcerConnexion) statut = await api('/api/v1/setup/status', { publique: true });
   } catch (e) {

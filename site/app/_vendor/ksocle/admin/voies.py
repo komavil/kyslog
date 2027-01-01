@@ -16,7 +16,7 @@ Contrôlé ici, jamais seulement par l'écran :
   ferment pas le redémarrage complet) ;
 - voie toujours nommée à la mise en service : celle qui a été montrée, jamais une autre choisie entre-temps ;
 - relance directe du noyau sur un matériel où elle n'a jamais abouti : `premiere` exigé (console à portée) ;
-- travail en cours : le redémarrage complet demande `forcer`, refusé sinon par le moteur root ;
+- travail en cours : le redémarrage complet demande `forcer`, refusé sinon par le moteur root ; travail intouchable : refusé, `forcer` ou non ;
 - une seule relecture de l'image à la fois (elle dure), un seul relevé d'état à la fois ;
 - journal d'audit : qui, quoi, résultat. Jamais le mot de passe."""
 from __future__ import annotations

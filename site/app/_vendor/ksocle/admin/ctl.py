@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """<appli>-ctl : commandes de secours lancées dans le conteneur (socle appliances § 3.2, socle applis § 2.2).
 
-    docker exec <appli> <appli>-ctl enroll-code [--new]   affiche (ou renouvelle) le code d'enrôlement
+    docker exec <appli> <appli>-ctl enroll-code [--new]   affiche (ou renouvelle) le code de premier accès
     docker exec <appli> <appli>-ctl reset-admin           efface les comptes administrateurs locaux, ferme les
-                                                          sessions, écrit un nouveau code d'enrôlement
+                                                          sessions, écrit un nouveau code de premier accès
     docker exec <appli> <appli>-ctl version
     <appli>-ctl coupure etat                              état de la coupure automatique (JSON, console du socle)
     <appli>-ctl coupure appliquer                         règle nftables / unités selon l'état (root, systemd)
@@ -93,7 +93,7 @@ def main(appli, argv: list[str] | None = None, ouvrir=None) -> int:
             print(f"{texte('enrol.deja_fait', 'fr')} / {texte('enrol.deja_fait', 'en')}", file=sys.stderr)
             return SANS_ENROLEMENT
         code = acces.code_enrolement(nouveau="--new" in a)
-        print(f"Code d'enrôlement / Enrolment code : {code}")
+        print(f"Code de premier accès / First access code : {code}")
         return 0
     code = acces.reset_admin()
     print(texte("console.reset", "fr", code=code))

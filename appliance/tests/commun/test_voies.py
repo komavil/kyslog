@@ -499,6 +499,147 @@ def test_extinction_confirmee_jamais_par_surprise(voie, env, monkeypatch):  # no
         m.op('eteindre', forcer=True, confirmation=bon)
 
 
+@pytest.fixture
+def arret(voie, env, monkeypatch):  # noqa: F811
+    """(voie, moteur, travaux, demander(action, forcer), ordres d'arrêt donnés)."""
+    v, m, d = voie
+    s, ordres = env[1], []
+    nom = next(iter(D.travaux))
+    monkeypatch.setattr(m, 'maj_en_cours', lambda: False)
+    monkeypatch.setattr(m, 'D', dataclasses.replace(D, occupe=None, pause=None, intouchables=(nom,), travaux={
+        **D.travaux, nom: D.travaux[nom]._replace(duree=3600)}))
+    monkeypatch.setattr(m, '_run', lambda cmd, *a, **k: ('poweroff' in cmd and ordres.append('eteindre')) or subprocess.CompletedProcess(cmd, 0, '', ''))
+    monkeypatch.setattr(s, 'redemarrer_complet', lambda: ordres.append('redemarrage_complet') or 0)
+    monkeypatch.delenv('SOCLE_APPLI_ACTIF', raising=False)
+    m.confirmation_definir('un-mot-de-passe-long', 'test')
+    s.VERIFICATEUR = m.verificateur
+    bon = {'machine': f'{NOM}-01a', 'utilisateur': 'adm', 'secret': 'un-mot-de-passe-long'}
+    yield v, m, d, lambda action, forcer=True: m.op(action, forcer=forcer, confirmation=bon), ordres
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(v.PAUSE)
+
+
+ARRETS = ('eteindre', 'redemarrage_complet')
+JAMAIS = re.escape('attendre la fin, ni extinction ni redémarrage avant (travail figé : redémarrer depuis la console)')
+
+
+@pytest.mark.parametrize('action', ARRETS)
+def test_restauration_jamais_interrompue_meme_forcee(arret, action):
+    """Travail intouchable de l'appli, restauration de ksocle annoncée puis en attente : refus sans proposer de forcer, rien de suspendu."""
+    v, m, d, demander, ordres = arret
+    nom, attente = m.D.intouchables[0], Path(m.DONNEES_APP) / 'appbackup/restauration/EN-ATTENTE'
+    attente.parent.mkdir(parents=True)
+    for f in (d / f'{nom}-1', d / 'restauration_ksocle-1', attente):
+        f.touch()
+        for forcer in (True, False):
+            with pytest.raises(m.Refus, match=JAMAIS) as e:
+                demander(action, forcer)
+            assert 'confirmer' not in str(e.value) and 'wait for it to finish, no shutdown or restart before (stuck task: restart from the console)' in m._en_anglais(str(e.value))
+        assert len(m.op('voie_etat')['intouchables']) == 1 and m.operations_en_cours() and not v.en_pause()
+        f.unlink()
+    assert not ordres
+    demander(action)
+    assert ordres == [action] and v.arret_accorde()
+
+
+@pytest.mark.parametrize('action', ARRETS)
+def test_marqueur_d_un_processus_mort_n_empeche_pas_l_arret(arret, action, monkeypatch):
+    v, m, d, demander, ordres = arret
+    f = d / f'{m.D.intouchables[0]}-1'
+    f.touch()
+    os.utime(f, (time.time() - 3700,) * 2)                    # figé au-delà de sa durée
+    demander(action)
+    f.touch()
+    v.annuler_arret()
+    monkeypatch.setattr(m, '_etat_service', lambda u: 'failed')
+    demander(action)                                           # service mort : ses fichiers sont des restes
+    assert ordres == [action] * 2
+
+
+@pytest.mark.parametrize('action', ARRETS)
+def test_travail_intouchable_sans_duree(arret, action, monkeypatch):
+    """Déclaré sans durée : il avance, rien ne l'interrompt ; figé quatre heures, une personne peut arrêter, l'automate attend toujours."""
+    v, m, d, demander, ordres = arret
+    nom = m.D.intouchables[0]
+    monkeypatch.setattr(m, 'D', dataclasses.replace(m.D, travaux={**m.D.travaux, nom: m.D.travaux[nom]._replace(duree=None)}))
+    f = d / f'{nom}-1'
+    f.touch()
+    os.utime(f, (time.time() - v.INTOUCHABLE_MAX + 60,) * 2)
+    with pytest.raises(m.Refus, match=JAMAIS):
+        demander(action)
+    os.utime(f, (time.time() - v.INTOUCHABLE_MAX - 60,) * 2)
+    assert v.crochet(['verifier', 'soft-reboot']) == 75
+    with pytest.raises(m.Refus, match='à confirmer'):
+        demander(action, False)
+    demander(action)
+    assert ordres == [action]
+
+
+@pytest.mark.parametrize('action', ARRETS)
+def test_image_et_mise_en_service_jamais_interrompues(arret, env, action, monkeypatch):  # noqa: F811
+    v, m, d, demander, ordres = arret
+    with monkeypatch.context() as x:
+        x.setattr(m, 'maj_en_cours', lambda: True)
+        with pytest.raises(m.Refus, match=f'mise à jour par image : {JAMAIS}'):
+            demander(action)
+    v._poser('kexec')
+    with pytest.raises(m.Refus, match=f'mise en service d.une mise à jour : {JAMAIS}'):
+        demander(action)
+    v.horloge[0] += v.PAUSE_MAX + 1                            # mise en service morte sans lever sa pause
+    with env[1]._verrou_maj(attendre=False) as libre:          # écriture lancée depuis le shell de root
+        assert libre and m.op('voie_etat')['intouchables'] == []
+        with pytest.raises(m.Refus, match=f'd.une image : {JAMAIS}'):
+            demander(action)
+    assert not ordres
+    demander(action)
+    assert ordres == [action]
+
+
+@pytest.mark.parametrize('action', ARRETS)
+def test_action_de_root_jamais_interrompue(arret, action, monkeypatch):
+    """Retour de configuration et actions `actions_intouchables` : vus tant qu'ils tournent, oubliés en fin ou en échec."""
+    v, m, d, demander, ordres = arret
+    monkeypatch.setattr(m, 'D', dataclasses.replace(m.D, actions=('base_restaurer',), actions_intouchables={
+        'base_restaurer': ('restauration de la base', 'database being restored')}))
+    vus = []
+
+    def pendant(nom, **a):
+        if nom in ARRETS:
+            return vrai(nom, **a)
+        with pytest.raises(m.Refus, match=JAMAIS) as e:
+            demander(action)
+        vus.append(m._en_anglais(str(e.value)).split(':')[0])
+        raise OSError('panne')
+    vrai = m._op
+    monkeypatch.setattr(m, '_op', pendant)
+    for nom in ('base_restaurer', 'config_retour'):
+        with pytest.raises(OSError):
+            m.op(nom)
+    assert vus == ['database being restored', 'configuration being restored'] and not m.ACTIONS_EN_COURS
+    m.ACTIONS_EN_COURS[0] = ('figée', time.monotonic() - m.ACTION_MAX - 1)
+    demander(action)
+    m.ACTIONS_EN_COURS.clear()
+    assert ordres == [action]
+
+
+@pytest.mark.parametrize('action', ARRETS)
+def test_restauration_commencee_entre_l_accord_et_l_arret(arret, action, monkeypatch):
+    """Relu une fois la pause posée ; refusé, la pause est levée. Un échec de systemd la lève aussi."""
+    v, m, d, demander, ordres = arret
+    vrai = v.suspendre_avant_arret
+    monkeypatch.setattr(v, 'suspendre_avant_arret', lambda: (d / 'restauration_ksocle-1').touch() or vrai())
+    with pytest.raises(m.Refus, match=JAMAIS):
+        demander(action)
+    assert not ordres and not v.en_pause()
+    (d / 'restauration_ksocle-1').unlink()
+    monkeypatch.setattr(v, 'suspendre_avant_arret', vrai)
+    monkeypatch.setattr(m, '_run', lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, int('poweroff' in cmd), '', ''))
+    monkeypatch.setattr(m.socle(), 'redemarrer_complet', lambda: 1)
+    with pytest.raises(Exception, match='refusé'):
+        demander(action)
+    assert not v.en_pause()
+
+
 def test_annonce_avant_de_lire_la_pause(voie, travaux, monkeypatch):
     """Pause posée au pire moment : le travail refusé avait déjà posé son annonce, le moteur ne peut pas les manquer tous les deux."""
     v, m, d = voie
@@ -521,7 +662,7 @@ def test_sauvegarde_annoncee_et_planifiee_reportee(voie, travaux):
     s = S()
     travaux.suivre_sauvegarde(s)
     s.creer(), s.executer(), s.appliquer(), s.tour()
-    assert vus == [['sauvegarde']] + [['sauvegarde'] * 2] * 3 and len(tours) == 1
+    assert vus == [['sauvegarde'], ['sauvegarde'] * 2, [travaux.RESTAURATION, 'sauvegarde'], ['sauvegarde'] * 2] and len(tours) == 1
     v._poser('services')
     s.tour()                                                 # pas perdue pour la journée : rejouée une minute après
     assert len(tours) == 1
@@ -536,9 +677,9 @@ def test_restauration_en_attente_retient(voie):
     f = Path(m.DONNEES_APP) / 'appbackup/restauration/EN-ATTENTE'
     f.parent.mkdir(parents=True)
     f.touch()
-    assert v.crochet(['verifier', 'soft-reboot']) == 75
+    assert v.crochet(['verifier', 'soft-reboot']) == 75 and len(v.annonces_intouchables()) == 1 and m.nettoyage_pret('demande') == 75
     os.utime(f, (1, 1))
-    assert v.crochet(['verifier', 'soft-reboot']) == 0
+    assert v.crochet(['verifier', 'soft-reboot']) == 0 and not v.annonces_intouchables()
     ks = (CODE / '_vendor/ksocle/admin/sauvegarde.py').read_text()
     assert 'DOSSIER = "appbackup"' in ks and 'DOSSIER / "restauration" / "EN-ATTENTE"' in ks
 
@@ -709,7 +850,7 @@ def test_sain_attente_plus_courte_apres_une_bascule(voie, monkeypatch, capsys):
     assert m.sain() == 1 and 235 <= t[0] <= 250              # à chaud : l'ancienne version revient vite
     assert 'HTTP 503 (base)' in capsys.readouterr().out
     t = sante_du_service(monkeypatch, m, [ko, ko, {}])
-    assert m.sain() == 0 and t[0] == 10
+    assert m.sain() == 0 and t[0] == 2                         # un essai par seconde : la barre de démarrage la suit
 
 
 def test_repond_lit_la_vraie_route(env, tmp_path, monkeypatch):  # noqa: F811
@@ -891,7 +1032,9 @@ def test_mise_en_service_et_redemarrage_confirmes(voie, env, monkeypatch):  # no
     with pytest.raises(ValueError):
         m.op('maj_activer', voie='--voie', confirmation=bon)
     # travail en cours : jamais par surprise, toujours possible
-    nom, (texte, anglais, _) = next(iter(D.travaux.items()))
+    nom, (texte, anglais, _) = next(((n, t) for n, t in D.travaux.items() if n not in D.intouchables), (None, (None,) * 3))
+    if not nom:
+        return                                  # l'appli n'a que des travaux intouchables : essais plus haut
     (d / f'{nom}-1').touch()
     with pytest.raises(m.Refus, match=re.escape(texte)):
         m.op('redemarrage_complet', confirmation=bon)
@@ -1080,7 +1223,7 @@ def test_nettoyage_attend_la_fin_de_chaque_travail(env, monkeypatch):  # noqa: F
     for nom in D.travaux:
         with tr.en_cours(nom):
             assert m.nettoyage_pret('planifie') == 75 and c.main(['socle-nettoyage-pret', 'planifie', str(D.reports_max - 1)]) == 75
-            retenu = 75 if D.occupe and D.occupe(True)[0] else 0           # jamais coupé (D.occupe) : attendu sans limite
+            retenu = 75 if nom in D.intouchables or D.occupe and D.occupe(True)[0] else 0      # jamais coupé : attendu sans limite
             assert c.main(['socle-nettoyage-pret', 'planifie', str(D.reports_max)]) == retenu
             assert m.nettoyage_pret('demande') == retenu and m.nettoyage_pret('integrite') == retenu
         assert m.nettoyage_pret('planifie') == 0

@@ -3,7 +3,7 @@
 
 Rôles : `reader` (Lecture) ⊂ `operator` (Opérateur) ⊂ `admin` (Administrateur). Façons d'entrer :
 - comptes locaux : mot de passe scrypt, double authentification (TOTP) **facultative** ; le premier compte
-  administrateur est créé par l'assistant de premier démarrage (code d'enrôlement `XXXX-XXXX-XXXX-XXXX` écrit dans
+  administrateur est créé par l'assistant de premier démarrage (code de premier accès `XXXX-XXXX-XXXX-XXXX` écrit dans
   le journal du conteneur et dans <données>/secrets/enroll-code) ou par <APPLI>_ADMIN_PASSWORD_FILE (une seule fois) ;
 - OIDC standard (Keycloak, Entra ID, authentik, Authelia, Pocket ID, Zitadel, Okta, Google, Dex ou autre) :
   « authorization code » + PKCE S256 + state + nonce, client confidentiel (secret) ou public (PKCE seul), id_token
@@ -41,10 +41,8 @@ import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import httpx
-import jwt
-
 from .. import acces as _a
+from .. import paresse
 from . import lecture as _lecture
 from . import oidc as _o
 from ..confiance import verifier_mdp  # noqa: F401 - aussi lu ici par les applis
@@ -54,8 +52,10 @@ from .messages import Refus
 from .scelles import CHAMPS_JETON, ENROLEMENT, exiger
 
 log = logging.getLogger("socle.acces")
+httpx, jwt = paresse.module("httpx"), paresse.module("jwt")          # OIDC seulement
 
 INACTIVITE = 8 * 3600
+TOTP_A_FAIRE = ("pending", "choix")        # exigé par un administrateur ; assistant quitté avant le choix (facultatif)
 FERMEES_MAX = 5000                        # sessions fermées gardées avant leur expiration
 DUREE_MAX = 24 * 3600
 ROLES = ("reader", "operator", "admin")
@@ -116,6 +116,7 @@ class Identite:
     groupes: list[str] = field(default_factory=list)
     jeton: str | None = None
     session: str | None = None      # OIDC : référence de l'id_token gardé côté serveur (jamais renvoyée par dict())
+    repris: bool = False            # double authentification choisie à la connexion, l'assistant ayant été quitté avant
 
     def au_moins(self, role: str) -> bool:
         return NIVEAU.get(self.role, -1) >= NIVEAU[role]
@@ -271,7 +272,7 @@ class Acces:
         self._compte_depuis_fichier()
         if self.besoin_enrolement():
             code = self.code_enrolement()
-            log.warning("Code d'enrôlement / Enrolment code : %s (assistant sur la page d'accueil de %s / wizard on "
+            log.warning("Code de premier accès / First access code : %s (assistant sur la page d'accueil de %s / wizard on "
                         "the %s home page)", code, self.nom, self.nom)
 
     # ----------------------------------------------------------------------------------------- secrets (fichiers 0600)
@@ -342,6 +343,10 @@ class Acces:
             return
         try:
             mdp = Path(f).read_text().strip("\r\n")
+        except FileNotFoundError:
+            if not self.appli.appliance:                     # appliance : fichier en RAM, présent au seul premier démarrage
+                log.warning("Fichier %s absent / file %s missing", f, f)
+            return
         except OSError as e:
             log.warning("console.ovf_refuse : fichier %s illisible (%s)", f, e)
             return
@@ -352,8 +357,8 @@ class Acces:
             raison = "12 caractères minimum / at least 12 characters"
         self.ecrire_secret("admin-fichier.fait", time.strftime("%FT%T"))
         if raison:
-            log.warning("Mot de passe du fichier refusé (%s) : code d'enrôlement affiché ci-dessous. / File password "
-                        "rejected (%s): enrolment code shown below.", raison, raison)
+            log.warning("Mot de passe du fichier refusé (%s) : code de premier accès affiché ci-dessous. / File password "
+                        "rejected (%s): first access code shown below.", raison, raison)
             return
         self._inserer(u, mdp, "admin", "pending" if self.appli.admin_totp else "off", "fichier", empreinte)
         self.audit.ecrire("systeme", "systeme", "account.create", u, {"origine": "fichier", "totp": self.appli.admin_totp})
@@ -755,7 +760,7 @@ class Acces:
         role = None
         if m == "local":
             r = self.stock.lire("SELECT role, totp_etat FROM socle_comptes WHERE utilisateur=?", (p["u"],))
-            role = r[0]["role"] if r and r[0]["totp_etat"] != "pending" else None
+            role = r[0]["role"] if r and r[0]["totp_etat"] not in TOTP_A_FAIRE else None
             if role and not hmac.compare_digest(str(p.get("h") or ""), self._marque_mdp(p["u"]) or "-"):
                 role = None
         elif m == "oidc":
@@ -939,10 +944,10 @@ class Acces:
                 if not self._totp_ok(c["totp_secret"], code_totp, utilisateur):
                     self.echec(ip, utilisateur, motif="totp")
                     raise Refus(401, "auth.totp_faux")
-            elif c["totp_etat"] == "pending":
-                sec = totp_nouveau()
-                return {"etape": "totp_enrolement", "ticket": self._ticket(u=utilisateur, ip=ip, mode="enrolement",
-                                                                           secret=sec),
+            elif c["totp_etat"] in TOTP_A_FAIRE:
+                sec, libre = totp_nouveau(), c["totp_etat"] == "choix"
+                return {"etape": "totp_enrolement", "facultatif": libre,
+                        "ticket": self._ticket(u=utilisateur, ip=ip, mode="enrolement", secret=sec, libre=libre),
                         **self._bloc_totp(sec, utilisateur)}
             return self._ouvrir_local(utilisateur, ip)
         cfg = self.ad_cfg()
@@ -964,7 +969,8 @@ class Acces:
         self.audit.ecrire(nom, "ad", "auth.login", nom, {"role": role}, "ok", ip)
         return Identite(nom, role, "ad", groupes)
 
-    def connexion_totp(self, ticket: str, code: str, ip: str) -> Identite:
+    def connexion_totp(self, ticket: str, code: str, ip: str, sans: bool = False) -> Identite:
+        """`sans` : « continuer sans », seulement quand l'assistant a été quitté avant ce choix (état « choix »)."""
         self.freiner(ip)
         with self._verrou:
             t = self._tickets.get(ticket or "")
@@ -972,13 +978,19 @@ class Acces:
             raise Refus(401, "auth.ticket")
         u = t["u"]
         exiger(self.garde, "comptes", u)
-        if t["mode"] == "enrolement":
+        if sans:
+            if not t.get("libre"):
+                raise Refus(403, "auth.totp_requis")
+            if not self.stock.ecrire("UPDATE socle_comptes SET totp_etat='off' WHERE utilisateur=? AND totp_etat='choix'", (u,)):
+                raise Refus(401, "auth.ticket")
+            self.audit.ecrire(u, "local", "account.totp_sans", u, None, "ok", ip)
+        elif t["mode"] == "enrolement":
             if not self._totp_ok(t["secret"], code, u + ":enrolement"):
                 self.echec(ip, u, motif="totp")
                 raise Refus(401, "auth.totp_faux")
             # un seul enrôlement gagne : un ticket ouvert avant ne remplace pas la clé que l'utilisateur vient de poser
             if not self.stock.ecrire("UPDATE socle_comptes SET totp_secret=?, totp_etat='on' WHERE utilisateur=? "
-                                     "AND totp_etat='pending'", (t["secret"], u)):
+                                     "AND totp_etat=?", (t["secret"], u, "choix" if t.get("libre") else "pending")):
                 raise Refus(401, "auth.ticket")
             self.audit.ecrire(u, "local", "account.totp_enable", u, None, "ok", ip)
         else:
@@ -988,7 +1000,9 @@ class Acces:
                 raise Refus(401, "auth.totp_faux")
         with self._verrou:
             self._tickets.pop(ticket, None)
-        return self._ouvrir_local(u, ip)
+        ident = self._ouvrir_local(u, ip)
+        ident.repris = bool(t.get("libre"))
+        return ident
 
     # ----------------------------------------------------------------------------------------- mon compte
     def moi(self, ident: Identite) -> dict:
@@ -1085,7 +1099,7 @@ class Acces:
         attendu = self.code_enrolement().replace("-", "")
         recu = re.sub(r"[\s-]", "", code or "").upper()
         if not hmac.compare_digest(attendu, recu):
-            self.echec(ip, "", "setup", "code d'enrôlement")
+            self.echec(ip, "", "setup", "code de premier accès")
             raise Refus(401, "enrol.code_faux", ou=self.appli.ou_code)
         s = secrets.token_urlsafe(24)
         with self._verrou:
@@ -1103,22 +1117,28 @@ class Acces:
         if not self.besoin_enrolement():
             raise Refus(409, "enrol.deja_fait")
         self._valider(u, mdp, confirmation)
-        self._inserer(u, mdp, "admin", "off", "setup")
+        totp = bool(totp) and self.propose("totp")
+        self._inserer(u, mdp, "admin", "choix" if totp else "off", "setup")    # assistant quitté ici : choix redemandé à la connexion
         self.effacer_secret("enroll-code")
         d["u"], d["preuve"] = u, {"utilisateur": u, "secret": mdp}       # réglages de connexion posés dans la suite de l'assistant
-        self.audit.ecrire(u, "setup", "account.create", u, {"role": "admin", "totp": bool(totp)}, "ok", ip)
+        self.audit.ecrire(u, "setup", "account.create", u, {"role": "admin", "totp": totp}, "ok", ip)
         log.info("compte administrateur « %s » créé par l'assistant", u)
-        if not totp or not self.propose("totp"):
+        if not totp:
             return {}
         sec = totp_nouveau()
         d["secret"] = sec
         return self._bloc_totp(sec, u)
 
-    def setup_totp(self, s: str, code: str, ip: str) -> None:
+    def setup_totp(self, s: str, code: str, ip: str, sans: bool = False) -> None:
         self.freiner(ip)
         d = self._session_setup(s)
         if not d.get("u") or not d.get("secret"):
             raise Refus(400, "enrol.expire")
+        if sans:
+            self.stock.ecrire("UPDATE socle_comptes SET totp_etat='off' WHERE utilisateur=? AND totp_etat='choix'", (d["u"],))
+            d["secret"] = None
+            self.audit.ecrire(d["u"], "setup", "account.totp_sans", d["u"], None, "ok", ip)
+            return
         if not self._totp_ok(d["secret"], code, d["u"] + ":setup"):
             self.echec(ip, d["u"], "setup", "totp")
             raise Refus(401, "auth.totp_faux")

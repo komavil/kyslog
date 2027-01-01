@@ -19,7 +19,7 @@ Group=@COMPTE@
 # /run/@APPLI@-env, root 0600) ; lus par systemd, jamais par le service lui-même
 EnvironmentFile=/run/@APPLI@-env/@APPLI@.env
 Environment=PYTHONPATH=/usr/lib/@APPLI@:/usr/lib/@APPLI@/site-packages
-# code d'enrôlement affiché sur la console de la machine : l'assistant y renvoie (ksocle 0.5.3)
+# code de premier accès affiché sur la console de la machine : l'assistant y renvoie (ksocle 0.5.3)
 Environment=@VARIABLE@_APPLIANCE=1
 # accès scellés (ksocle.sceau) : copie qui fait foi demandée au moteur root ; clé des sessions en RAM, jamais sur le disque
 # de données. Ici seulement : ni @APPLI@-ctl ni une installation hors appliance n'ont ces variables

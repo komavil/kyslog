@@ -18,7 +18,9 @@ import hmac
 import re
 import time
 
-import jwt
+from .. import paresse
+
+jwt = paresse.module("jwt")
 
 # --------------------------------------------------------------------------------------------- fournisseurs préréglés
 # emetteur : modèle ({…} = à remplacer ; refusé tel quel à l'enregistrement) ; claim_groupes : chemins séparés par

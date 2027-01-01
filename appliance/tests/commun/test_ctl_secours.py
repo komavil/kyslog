@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Commandes de secours (enroll-code, reset-admin, acces-lire) : lancées avec un délai court, parfois avant le service. Elles ne
 chargent pas l'appli, ne créent et ne migrent aucune base ; la bannière ne demande le code qu'à un service en marche."""
+import json
 import os
 import re
 import sqlite3
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -71,10 +73,59 @@ def test_banniere_ne_demande_le_code_qu_au_service_en_marche(env, monkeypatch, e
     monkeypatch.setattr(m, '_etat_service', lambda u: etat)
     monkeypatch.setattr(m, 'code_enrolement', lambda: demandes.append(1) or 'ABCD-EF01-2345-6789')
     m.banniere()
-    with open(m.ISSUE) as f:
-        t = f.read()
-    assert ('ABCD-EF01-2345-6789' in t) is vu and bool(demandes) is vu
-    assert f'{NOM}-ops' not in t and 'Acces systeme' in t and 'System access' in t and f'{NOM}-ctl reset-admin' in t
+    a = json.loads(Path(m.ACCUEIL).read_text())
+    assert (dict(a['fr']).get('Code de premier accès') == dict(a['en']).get('First access code') == 'ABCD-EF01-2345-6789') is vu and bool(demandes) is vu
+    assert ('ABCD-EF01-2345-6789' in Path(m.ISSUE).read_text()) is vu
+
+
+def test_accueil_de_la_console(env, monkeypatch, capfd):  # noqa: F811
+    """Deux langues séparées, mêmes lignes, accents gardés, lu par root seul, rien dans le journal, limites du socle tenues."""
+    m, notes = env[0], []
+    monkeypatch.setattr(m, 'journal', lambda *a, **k: notes.append(a))
+    monkeypatch.setattr(m, '_etat_service', lambda u: 'active')
+    monkeypatch.setattr(m, 'code_enrolement', lambda: 'ABCD-EF01-2345-6789')
+    monkeypatch.setattr(m, 'empreinte_certificat', lambda: ':'.join(['AB'] * 32))
+    m.ecrire_json(m.ETAT, {'admin_user': f'{NOM}-admin', 'adresse': '192.0.2.30'})
+    m.ecrire_json(m.ADMIN_INITIAL, {'mdp': 'mot-de-passe-genere'})
+    m.ecrire_json(m.SETUP_REFUSE, {'fr': 'adresse déjà prise', 'en': 'address already used'})
+    m.banniere()
+    b = Path(m.ACCUEIL).read_bytes()
+    a = json.loads(b)
+    assert [x[0] for x in a['fr']][:5] == ['Compte', 'Code de premier accès', 'Mot de passe initial', 'Certificat (SHA-256)', 'Fichier de setup refusé']
+    assert [x[0] for x in a['en']][:5] == ['Account', 'First access code', 'Initial password', 'Certificate (SHA-256)', 'Setup file rejected']
+    assert a['fr'][4][1] == 'adresse déjà prise' and 'premier accès'.encode() in b
+    assert len(a['fr']) == len(a['en']) <= 10
+    assert all(len(x) == 2 and 0 < len(x[0]) <= 40 and 0 < len(x[1]) <= 300 for l in a.values() for x in l)
+    for f in (m.ACCUEIL, m.ISSUE):
+        assert os.stat(f).st_mode & 0o777 == 0o600, f
+    assert not any(x in str(notes) + ''.join(capfd.readouterr()) for x in ('ABCD-EF01', 'mot-de-passe-genere'))
+    assert os.listdir(os.path.dirname(m.ACCUEIL)).count('accueil.json') == 1 and not [f for f in os.listdir(os.path.dirname(m.ACCUEIL)) if f.startswith('.')]
+    if D.banniere:                                          # machine sans adresse : aussi deux langues et autant de lignes
+        x = D.banniere(None)
+        assert len(x['fr']) == len(x['en'])
+    os.unlink(m.ADMIN_INITIAL)
+    os.unlink(m.SETUP_REFUSE)
+    m.banniere()
+    assert len(json.loads(Path(m.ACCUEIL).read_text())['fr']) == len(a['fr']) - 2
+
+
+def test_nouveau_code_aussitot_a_l_ecran(env, monkeypatch, capsys):  # noqa: F811
+    m, code = env[0], ['ABCD-EF01-2345-6789']
+
+    def compte(cmd, *a, **k):
+        if '--new' in cmd:
+            code[0] = '1111-2222-3333-4444'
+        return subprocess.CompletedProcess(cmd, 0, code[0], '')
+    monkeypatch.setattr(m, 'en_compte', compte)
+    monkeypatch.setattr(m, '_etat_service', lambda u: 'active')
+    monkeypatch.setattr(m, 'sceller_acces_console', lambda *a: None)
+    monkeypatch.setattr(os, 'geteuid', lambda: 0)
+    os.makedirs(m.DONNEES_APP, exist_ok=True)
+    m.banniere()
+    assert 'ABCD-EF01-2345-6789' in Path(m.ACCUEIL).read_text()
+    assert module('ctl').main(['enroll-code', '--new']) == 0
+    t = Path(m.ACCUEIL).read_text()
+    assert '1111-2222-3333-4444' in t and 'ABCD-EF01' not in t
 
 
 def test_code_d_enrolement_garde_pendant_une_relance(env, monkeypatch):  # noqa: F811
@@ -87,7 +138,7 @@ def test_code_d_enrolement_garde_pendant_une_relance(env, monkeypatch):  # noqa:
 
     def affiche():
         m.banniere()
-        return 'ABCD-EF01-2345-6789' in open(m.ISSUE).read()
+        return 'ABCD-EF01-2345-6789' in Path(m.ACCUEIL).read_text()
     assert affiche()
     etat[0] = 'activating'
     assert affiche()

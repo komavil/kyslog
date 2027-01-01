@@ -13,7 +13,7 @@
   const E = {
     attente: cas === 'rien' || ['reussie', 'repli', 'retour'].includes(cas) ? null : img, demarrage: 'complet', a_prouver: cas === 'rien' ? '0.0.3' : null,
     permises: ['services', 'soft-reboot', 'kexec', 'complet'], reglages: { services: true, soft_reboot: true, kexec: true }, kexec_materiel: cas === 'noyau' ? 'ok' : null,
-    occupe: cas === 'occupe' ? [l('collecte en cours', 'collection in progress')] : [], bloques: cas === 'bloque' ? [l('collecte en cours', 'collection in progress')] : [], pause: false,
+    occupe: cas === 'occupe' ? [l('collecte en cours', 'collection in progress')] : [], intouchables: cas === 'intouchable' ? [l('restauration en cours', 'restore in progress')] : [], bloques: cas === 'bloque' ? [l('collecte en cours', 'collection in progress')] : [], pause: false,
     suivi: { reussie: fini('services', 'reussie'),
       repli: fini('soft-reboot', 'repli', { voie_prise: 'complet', coupure_s: 74, raison: l('voie soft-reboot non aboutie, redémarrage complet à la place', 'soft-reboot path did not complete, full reboot instead') }),
       retour: fini('services', 'retour', { coupure_s: 41, raison: l('la nouvelle version ne répond pas', 'the new version does not answer') }),
@@ -61,6 +61,7 @@
     preuve(b);
     if (chemin.endsWith('/activer')) { const s = { id: 'x3', voie: b.voie, cible: img }; jouer(s); return Object.assign({}, s); }
     if (chemin.endsWith('/redemarrage')) {
+      if (E.intouchables.length) throw erreur(`${E.intouchables.join(', ')}${l(' : attendre la fin, ni extinction ni redémarrage avant (travail figé : redémarrer depuis la console)', ': wait for it to finish, no shutdown or restart before (stuck task: restart from the console)')}`, 409);
       if (E.occupe.length && !b.forcer) throw erreur(`${E.occupe.join(', ')}${l(' : le redémarrage complet l\'interromprait (à confirmer)', ': the full reboot would interrupt it (to be confirmed)')}`, 409);
       setTimeout(() => { coupe = true; }, pas); setTimeout(() => { coupe = false; E.boot_id = 'b'; E.demarre_ts = Date.now() / 1000; E.occupe = []; }, 5 * pas);
       return { resultat: 'redémarrage' };

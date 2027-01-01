@@ -20,6 +20,8 @@ import shutil
 import time
 from pathlib import Path
 
+from . import RESTAURATION
+
 log = logging.getLogger("travaux")
 PAS = 5.0                                # secondes entre deux preuves d'avancement écrites
 _dossier: Path | None = None
@@ -154,13 +156,14 @@ def en_cours(nom: str, suite: bool = False):
 
 def suivre_sauvegarde(sauvegarde) -> None:
     """Sauvegardes de l'application (ksocle) : annoncées comme les autres travaux ; la sauvegarde planifiée qui tombe pendant
-    la pause attend le tour suivant au lieu d'être perdue pour la journée."""
+    la pause attend le tour suivant au lieu d'être perdue pour la journée. Restauration : RESTAURATION, jamais interrompue. Une appli
+    qui restaure elle-même l'annonce pareil : `with travaux.en_cours(travaux.RESTAURATION):`."""
     creer, executer, appliquer, tour = sauvegarde.creer, sauvegarde.executer, sauvegarde.appliquer, sauvegarde.tour
 
-    def suivi(f):
+    def suivi(f, nom="sauvegarde"):
         def g(*a, **k):
-            with en_cours("sauvegarde"):
+            with en_cours(nom):
                 return f(*a, **k)
         return g
-    sauvegarde.creer, sauvegarde.executer, sauvegarde.appliquer = suivi(creer), suivi(executer), suivi(appliquer)
+    sauvegarde.creer, sauvegarde.executer, sauvegarde.appliquer = suivi(creer), suivi(executer), suivi(appliquer, RESTAURATION)
     sauvegarde.tour = lambda: None if en_pause() else tour()

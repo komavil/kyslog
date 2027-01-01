@@ -359,3 +359,7 @@ a.sec-st-ok .ico { color: var(--ok); }
 
 /* téléphone : titre d'une carte sur plusieurs lignes, jamais collé ni coupé par le bord */
 @media (max-width: 860px) { .card-head { padding-top: 8px; padding-bottom: 8px; } }
+
+/* page Système immuable : même écart entre les blocs d'une carte */
+#im-zone .note { margin: 0; }
+#im-zone .card-body > * + * { margin-top: 14px; }

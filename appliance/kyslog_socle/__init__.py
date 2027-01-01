@@ -13,9 +13,9 @@ def env(adresse: str, langue: str, secret) -> dict:
     return {'KYSLOG_PORT_UDP': '5514', 'KYSLOG_PORT_TCP': '5514', 'KYSLOG_PORT_PUBLIE': '514'}
 
 
-def banniere(adresse: str | None) -> list[str]:
-    a = adresse or '\\4'
-    return [f'Syslog : {a} port 514 (UDP et TCP / UDP and TCP)']
+def banniere(adresse: str | None) -> dict:
+    l = [['Syslog', f'{adresse}:514 UDP, TCP' if adresse else '514 UDP, TCP']]
+    return {'fr': l, 'en': l}
 
 
 declarer(

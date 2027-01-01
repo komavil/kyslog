@@ -20,6 +20,7 @@
     fr: {
       bouton: 'Setup',
       aria: 'Assistant de configuration : {f} étapes faites sur {n}. Ouvrir l\'assistant.',
+      aria_une: 'Assistant de configuration : {f} étape faite sur {n}. Ouvrir l\'assistant.',
       titre: 'Assistant de configuration',
       menu: 'Assistant de configuration',
       frise: 'Étapes de l\'assistant',
@@ -45,6 +46,7 @@
     en: {
       bouton: 'Setup',
       aria: 'Setup wizard: {f} of {n} steps done. Open the wizard.',
+      aria_une: 'Setup wizard: {f} of {n} steps done. Open the wizard.',
       titre: 'Setup wizard',
       menu: 'Setup wizard',
       frise: 'Setup steps',
@@ -92,7 +94,7 @@
   function etatBouton(e, lg) {
     const termine = !e || !!e.termine || !(Number(e.total) > 0);
     return { cache: termine, pulse: !termine && e.pulse !== false, pastille: pastille(e),
-             aria: texte('aria', lg, { f: Number(e && e.faits) || 0, n: Number(e && e.total) || 0 }), texte: texte('bouton', lg) };
+             aria: texte(Number(e && e.faits) < 2 ? 'aria_une' : 'aria', lg, { f: Number(e && e.faits) || 0, n: Number(e && e.total) || 0 }), texte: texte('bouton', lg) };
   }
 
   /* frise des étapes, commune à l'assistant de premier démarrage (socle.js) et à celui-ci :

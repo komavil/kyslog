@@ -502,6 +502,8 @@ async function imGesteCertificat(geste) {
 }
 
 async function imEteindre() {
+  const e = await api('/api/v1/immuable/voie').catch(() => null);
+  if (((e || {}).intouchables || []).length) { toast(t('mv.intouchable', { l: e.intouchables.join(', ') }), true); return; }
   const c = await confirmationImmuable(t('im.eteindre'), `<label class="case"><input type="checkbox" id="im-et-f"> ${esc(t('im.eteindre_forcer'))}</label>`);
   if (!c) return;
   try {

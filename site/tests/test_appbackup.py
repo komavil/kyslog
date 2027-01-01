@@ -119,7 +119,7 @@ def test_aller_retour_api(tmp_path):
 
 
 def test_assistant_restauration(tmp_path):
-    """Instance neuve : code d'enrôlement, puis « Restaurer une sauvegarde » au lieu de créer le compte."""
+    """Instance neuve : code de premier accès, puis « Restaurer une sauvegarde » au lieu de créer le compte."""
     from fastapi.testclient import TestClient
     src = tmp_path / "source"
     main = demarrer(src)

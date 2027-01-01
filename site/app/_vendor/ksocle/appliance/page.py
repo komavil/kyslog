@@ -52,12 +52,12 @@ class Moteur:
         """Sur une appliance, que le moteur réponde ou non."""
         return bool(self.chemin)
 
-    def appeler(self, action: str, **args):
+    def appeler(self, action: str, _langue: str | None = None, **args):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(DELAI.get(action, 60))
         try:
             s.connect(self.chemin)
-            s.sendall(json.dumps({'action': action, 'args': args, 'langue': langue()}, ensure_ascii=False).encode() + b'\n')
+            s.sendall(json.dumps({'action': action, 'args': args, 'langue': _langue or langue()}, ensure_ascii=False).encode() + b'\n')
             b = b''
             while not b.endswith(b'\n') and len(b) < (16 << 20):
                 x = s.recv(65536)
@@ -93,7 +93,7 @@ def relais_alertes(moteur: Moteur):
         if not moteur.actif():
             return []
         try:
-            d = moteur.appeler('alertes')
+            d = moteur.appeler('alertes', _langue='fr')      # chaque alerte porte les deux langues : texte d'origine gardé
             vues = [_probleme(c, a) for c, a in (d or {}).items() if a.get('niveau') in NIVEAUX]
             echecs = 0
         except (HTTPException, AttributeError, OSError) as e:

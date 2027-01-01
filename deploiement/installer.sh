@@ -3,7 +3,7 @@
 # Usage : ./installer.sh [--source] [adresse-annoncée]
 # Crée .env (depuis .env.exemple) s'il n'existe pas, tire l'image ghcr.io/komavil/kyslog (ou la construit
 # depuis ce dépôt avec --source), démarre la stack, attend le service et affiche l'URL et, au premier démarrage, le
-# code d'enrôlement de l'assistant. Relancé plus tard, il met à jour (pull + recréation du conteneur).
+# code de premier accès de l'assistant. Relancé plus tard, il met à jour (pull + recréation du conteneur).
 set -euo pipefail
 cd "$(dirname "$0")"
 FICHIERS=(-f docker-compose.yml)
@@ -38,7 +38,7 @@ echo "Interface : http://${hote}:${KYSLOG_PORT_HTTP:-8080}"
 echo "Syslog    : ${hote}:${KYSLOG_PORT_SYSLOG:-514} (UDP et TCP)"
 code="$(docker exec kyslog cat /data/secrets/enroll-code 2>/dev/null || true)"
 if [ -n "$code" ]; then
-  echo "Premier démarrage — code d'enrôlement / enrolment code : ${code}"
+  echo "Premier démarrage — code de premier accès / first access code : ${code}"
   echo "(à saisir dans l'assistant de la page d'accueil : compte administrateur, double authentification facultative)"
   echo "Secours / recovery : docker exec kyslog kyslog-ctl reset-admin"
 fi

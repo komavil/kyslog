@@ -27,12 +27,12 @@ from datetime import datetime
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
-import httpx
-
+from .. import paresse
 from . import lecture as _lecture
 from .messages import Refus
 
 log = logging.getLogger("socle.alertes")
+httpx = paresse.module("httpx")
 
 FOURNISSEURS = {
     "relais": {"serveur": "", "port": 25, "securite": "starttls", "auth": "aucune"},

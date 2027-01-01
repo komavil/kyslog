@@ -19,11 +19,13 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-import yaml
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from .. import paresse
 from .messages import Refus
+
+yaml = paresse.module("yaml")
 
 FORMAT = 1
 

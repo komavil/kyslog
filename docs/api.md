@@ -72,7 +72,7 @@ La langue n'est plus un réglage serveur (1.4 : `langue` dans `/api/reglages`) :
 | Méthode | Route | Rôle |
 |---|---|---|
 | GET | `/api/v1/setup/status` | public : étape courante, compte par défaut (`KYSLOG_ADMIN_USER`, défaut `kyslog-admin`) |
-| POST | `/api/v1/setup/start` | `{code}` : code d'enrôlement `XXXX-XXXX-XXXX-XXXX` (journaux du conteneur, fichier `secrets/enroll-code`) -> session d'assistant |
+| POST | `/api/v1/setup/start` | `{code}` : code de premier accès `XXXX-XXXX-XXXX-XXXX` (journaux du conteneur, fichier `secrets/enroll-code`) -> session d'assistant |
 | POST | `/api/v1/setup/account` | `{session, username, password, confirmation, totp: bool}` (mot de passe ≥ 12) -> `{qr_svg, totp_secret, otpauth}` si TOTP coché |
 | POST | `/api/v1/setup/totp` | `{session, code}` : active le TOTP |
 | PUT | `/api/v1/setup/access`, POST `/api/v1/setup/access/test` | Keycloak / AD facultatifs (mêmes champs que `/api/v1/access/*`) |
@@ -147,6 +147,6 @@ Problèmes détectés chaque minute par kyslog : messages de gravité ≤ `alert
 sources muettes depuis `alerte_muette_heures` (vues dans les 7 derniers jours), trames rejetées.
 
 ## Console du conteneur
-`docker exec kyslog kyslog-ctl enroll-code [--new]` (affiche / régénère le code d'enrôlement),
-`kyslog-ctl reset-admin` (secours : supprime les comptes locaux administrateurs, invalide les sessions et affiche un nouveau code d'enrôlement ; l'assistant revient),
+`docker exec kyslog kyslog-ctl enroll-code [--new]` (affiche / régénère le code de premier accès),
+`kyslog-ctl reset-admin` (secours : supprime les comptes locaux administrateurs, invalide les sessions et affiche un nouveau code de premier accès ; l'assistant revient),
 `kyslog-ctl version`.

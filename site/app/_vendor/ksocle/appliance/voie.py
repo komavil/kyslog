@@ -29,6 +29,7 @@ import json
 import os
 import time
 
+from . import COMMUNS, RESTAURATION
 from . import moteur as m
 
 VOIES = ('services', 'soft-reboot', 'kexec', 'complet')
@@ -195,6 +196,10 @@ def suivre_essai() -> None:
         m.journal('version confirmée : travaux repris')
 
 
+def _catalogue() -> dict:
+    return {**m.D.travaux, **COMMUNS}
+
+
 def annonces() -> list[str]:
     """Travaux annoncés, bloqués ou non : le nettoyage planifié les attend le temps que sa déclaration lui laisse. Dossier du
     service : jamais suivi si c'est un lien, 100 noms lus au plus, aucun fichier ouvert."""
@@ -206,28 +211,32 @@ def annonces() -> list[str]:
             os.close(fd)
     except OSError:
         return []
-    return [t.fr for n, t in m.D.travaux.items() if n in noms]
+    return [t.fr for n, t in _catalogue().items() if n in noms]
 
 
-def travaux(recents: bool = True) -> tuple[list[str], list[str]]:
+# travail intouchable déclaré sans durée (`duree=None`) : au-delà, sans preuve d'avancement, il n'interdit plus l'arrêt demandé par une personne
+INTOUCHABLE_MAX = 4 * 3600
+
+
+def travaux(recents: bool = True, limite: int | None = None) -> tuple[list[str], list[str]]:
     """(travaux en cours, travaux bloqués) : libellés. Service arrêté ou en échec : ses fichiers sont des restes, une
-    version qui répare le service ne doit pas les attendre."""
+    version qui répare le service ne doit pas les attendre. `limite` : durée de ceux qui n'en déclarent pas."""
     if m._etat_service(m.SERVICE) in ('inactive', 'failed'):
         return [], []
-    ici, bloques = set(), set()
+    ici, bloques, catalogue = set(), set(), _catalogue()
     try:
         # dossier du service : jamais suivi si c'est un lien, 1000 noms lus au plus
         fd = os.open(os.path.join(m.DONNEES_APP, 'travaux'), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             for e in itertools.islice(os.scandir(fd), 1000):
                 nom = e.name.split('-')[0]
-                if nom not in m.D.travaux:
+                if nom not in catalogue:
                     continue
                 try:
                     age = time.time() - e.stat(follow_symlinks=False).st_mtime
                 except OSError:                                             # travail fini entre-temps
                     continue
-                duree = m.D.travaux[nom].duree
+                duree = catalogue[nom].duree or limite
                 # daté dans le futur : jamais attendu
                 if age < -60 or (duree is not None and age > duree):
                     bloques.add(nom)
@@ -240,10 +249,58 @@ def travaux(recents: bool = True) -> tuple[list[str], list[str]]:
     # restauration d'une sauvegarde : faite au démarrage du service, avant qu'il puisse annoncer quoi que ce soit
     try:
         age = time.time() - os.stat(os.path.join(m.DONNEES_APP, 'appbackup/restauration/EN-ATTENTE'), follow_symlinks=False).st_mtime
-        (ici if 'sauvegarde' in m.D.travaux and -60 <= age <= (m.D.travaux['sauvegarde'].duree or age) else bloques).add('sauvegarde')
+        (ici if -60 <= age <= catalogue[RESTAURATION].duree else bloques).add(RESTAURATION)
     except OSError:
         pass
-    return [t.fr for n, t in m.D.travaux.items() if n in ici], [t.fr for n, t in m.D.travaux.items() if n in bloques]
+    return [t.fr for n, t in catalogue.items() if n in ici], [t.fr for n, t in catalogue.items() if n in bloques]
+
+
+def annonces_intouchables() -> list[str]:
+    """Restauration de l'application et travaux `intouchables` de la déclaration, au plus leur durée sans avancer (INTOUCHABLE_MAX s'ils
+    n'en ont pas) : service mort ou travail figé ne comptent plus."""
+    noms = {t.fr for n, t in _catalogue().items() if n in COMMUNS or n in m.D.intouchables}
+    return [x for x in travaux(limite=INTOUCHABLE_MAX)[0] if x in noms]
+
+
+def mise_en_service() -> bool:
+    return (en_pause() or {}).get('voie') in VOIES
+
+
+def _image_libre() -> bool:
+    """Verrou des images du socle (flock, rendu à la mort du processus) : écriture ou mise en service lancée d'ailleurs, le shell de root."""
+    try:
+        with m.socle()._verrou_maj(attendre=False) as libre:
+            return bool(libre)
+    except OSError as e:
+        m.journal(f'verrou des images illisible : {e}', 'user.warning')
+        return True
+
+
+def intouchables(verrou: bool = False) -> list[str]:
+    """Ce que ni extinction ni redémarrage n'interrompt, même forcés : la machine, l'image ou les données resteraient à moitié écrites.
+    `verrou` : essaie aussi celui des images, au moment d'agir seulement (un relevé répété ferait refuser une mise en service)."""
+    ici = (['mise à jour par image'] if m.maj_en_cours() else []) + (['mise en service d\'une mise à jour'] if mise_en_service() else [])
+    if verrou and not ici and not _image_libre():
+        ici.append('écriture ou mise en service d\'une image')
+    return ici + m.actions_intouchables() + annonces_intouchables()
+
+
+def suspendre_avant_arret() -> bool:
+    """Travaux neufs refusés entre l'accord et l'arrêt demandé par un administrateur. Le fichier seul : ni crochet de l'appli ni attente,
+    un service compromis ne retient pas l'arrêt. Faux : une pause était déjà posée."""
+    if en_pause():
+        return False
+    t = json.dumps({'voie': ARRET, 'debut': _horloge(), 'fin': _horloge() + ARRET_MAX})
+    for chemin, gid in ((PAUSE, m.GID), *_copies()):
+        with contextlib.suppress(OSError):
+            _ecrire(chemin, t, gid)
+    return True
+
+
+def annuler_arret() -> None:
+    for chemin, _ in ((PAUSE, 0), *_copies()):
+        with contextlib.suppress(OSError):
+            os.unlink(chemin)
 
 
 def _moteur_libre() -> bool:

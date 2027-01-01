@@ -43,7 +43,7 @@ def console(a: list[str]) -> int:
             mdp, code = m.reset_admin()
             print(f'Mot de passe de l\'appliance / appliance password : {mdp}')
             if code:
-                print(f'Code d\'enrôlement / enrolment code : {code}')
+                print(f'Code de premier accès / first access code : {code}')
             return 0 if code else 1
     except (ValueError, OSError) as e:
         print(str(e)[:300], file=sys.stderr)

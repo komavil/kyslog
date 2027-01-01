@@ -8,7 +8,7 @@ administrateur initial de l'interface, dossiers du disque de données, certifica
 Propriétés OVF (transport com.vmware.guestInfo, « vmware-rpctool info-get guestinfo.ovfEnv ») : <appli>.hostname,
 <appli>.domain, <appli>.ntp, <appli>.syslog, <appli>.ip (adresse/préfixe, vide = DHCP), <appli>.gateway, <appli>.dns,
 <appli>.language, <appli>.admin_user (défaut <appli>-admin), <appli>.admin_password (12 caractères au moins : mot de
-passe du compte administrateur ET de l'appliance ; vide = code d'enrôlement de l'interface et mot de passe de
+passe du compte administrateur ET de l'appliance ; vide = code de premier accès de l'interface et mot de passe de
 l'appliance générés, affichés sur la console), <appli>.admin_totp (double authentification exigée à la première
 connexion), <appli>.root_password (12 caractères au moins, facultatif : mot de passe root de la machine). Elles ne servent qu'au premier démarrage.
 """
@@ -90,7 +90,7 @@ def fichier_mdp_admin(pw: str) -> None:
 
 def mot_de_passe(p: dict, etat: dict) -> None:
     """Mot de passe de l'appliance (et du compte initial), fixé une seule fois : propriété OVF (12 à 256 caractères),
-    sinon mot de passe de l'appliance généré et code d'enrôlement de l'interface, affichés sur la console."""
+    sinon mot de passe de l'appliance généré et code de premier accès de l'interface, affichés sur la console."""
     if etat.get('mdp_fixe') or os.path.exists(m.CONFIRMATION):
         etat['mdp_fixe'] = True
         return
@@ -104,7 +104,7 @@ def mot_de_passe(p: dict, etat: dict) -> None:
     pw = p.get(f'{m.NOM}.admin_password', '')
     if pw and (len(pw) < m.MDP_MIN or len(pw) > m.MDP_MAX or any(c in pw for c in '\n\r\0')):
         journal('mot de passe de l\'OVF refusé (12 à 256 caractères) : mot de passe de l\'appliance généré et code '
-                'd\'enrôlement de l\'interface affichés sur la console')
+                'de premier accès de l\'interface affichés sur la console')
         pw = ''
     if not pw:
         pw = secrets.token_urlsafe(15)

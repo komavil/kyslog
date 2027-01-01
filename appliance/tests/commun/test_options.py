@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-import ksocle.appliance as A
 from test_appliance import D, IDENTITE, NOM, env, json_seul, module  # noqa: F401  (fixture env)
 from test_configuration import confirme, machine_neuve  # noqa: F401  (fixture machine_neuve)
+import ksocle.appliance as A  # noqa: E402  (après test_appliance, qui met _vendor dans le chemin)
 
 AUTRE = 962 if D.uid != 962 else 961
 vus: list = []

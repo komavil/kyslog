@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Primitives de l'accès administrateur communes aux applis (docs/socle-appliances-acces-admin.md) : double
 authentification TOTP (RFC 6238, SHA-1, 6 chiffres, 30 s), URI otpauth://, QR code SVG côté serveur, code
-d'enrôlement ``XXXX-XXXX-XXXX-XXXX``, règles d'identifiant et de mot de passe.
+de premier accès ``XXXX-XXXX-XXXX-XXXX``, règles d'identifiant et de mot de passe.
 
 Les comptes, sessions et hachages de mot de passe restent ceux de chaque appli (formats déjà stockés) ; le socle
 complet des applis web locales (comptes multiples, Keycloak, Active Directory, jetons) est ``ksocle.admin``.
@@ -118,7 +118,7 @@ def bloc_totp(secret: str, compte: str, appli: str, hote: str = '', vendor: str 
             'otpauth': uri}
 
 
-# ---------------------------------------------------------------------------------------------- code d'enrôlement
+# ---------------------------------------------------------------------------------------------- code de premier accès
 def code_nouveau() -> str:
     """XXXX-XXXX-XXXX-XXXX, 16 hexadécimaux majuscules."""
     h = secrets.token_hex(8).upper()
