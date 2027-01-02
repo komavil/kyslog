@@ -5,6 +5,8 @@
   </picture>
 </h1>
 
+**by [Komavil](https://komavil.eu)** · [GitHub](https://github.com/komavil) · [YouTube](https://www.youtube.com/@komavil)
+
 **All your logs in one place**: servers, switches, firewalls, hypervisors.
 Version 0.0.1-alpha. *[Français](README.fr.md)*
 
