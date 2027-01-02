@@ -5,6 +5,8 @@
   </picture>
 </h1>
 
+**by [Komavil](https://komavil.eu)** · [GitHub](https://github.com/komavil) · [YouTube](https://www.youtube.com/@komavil)
+
 **Tous vos journaux au même endroit** : serveurs, switchs, pare-feu, hyperviseurs.
 Version 0.0.1-alpha. *[English](README.md)*
 
